@@ -3,7 +3,6 @@
 
 #include <stdio.h>      // Per printf, fprintf
 #include <stdlib.h>     // Per getenv, atoi, strtoull, EXIT_SUCCESS/FAILURE
-#include <unistd.h>     // Per getopt
 #include <string.h>     // Per operazioni su stringhe (non indispensabile qui)
 
 // Parametri per il server

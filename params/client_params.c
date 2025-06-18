@@ -1,14 +1,7 @@
 #include <stdio.h>      // Per printf, fprintf
 #include <stdlib.h>     // Per getenv, atoi, strtoull, EXIT_SUCCESS/FAILURE
 #include <bits/getopt_core.h>   //Per getopt, optarg
-
-// Struttura che rappresenta tutti i parametri necessari al client
-typedef struct {
-    char *input_file;           // Nome del file da cifrare
-    unsigned long long int key;    // Chiave K a 64 bit per XOR
-    int p;                     // Grado di parallelismo (numero thread)
-    char *ip;                  // Indirizzo IP del server
-} ClientParams;
+#include "client_params.h"
 
 // Funzione di parsing dei parametri Client
 int parse_client_args(int argc, char *argv[], ClientParams *params) {

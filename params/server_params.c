@@ -1,14 +1,7 @@
 #include <stdio.h>      // Per printf, fprintf
 #include <stdlib.h>     // Per getenv, atoi, strtoull, EXIT_SUCCESS/FAILURE
 #include <bits/getopt_core.h>   //Per getopt, optarg
-
-// Struttura che rappresenta tutti i parametri necessari al server
-typedef struct {
-    int p;                     // Grado di parallelismo (numero thread)
-    char *s;                   // Prefisso per il nome dei file di output
-    int l;                     // Numero di connessioni concorrentemente gestite dal server
-    int port;                  // Porta su cui è in ascolto il server
-} ServerParams;
+#include "server_params.h"
 
 // Funzione di parsing dei parametri Server
 int parse_server_args(int argc, char *argv[], ServerParams *params) {
