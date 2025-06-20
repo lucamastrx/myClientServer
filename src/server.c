@@ -23,7 +23,7 @@ typedef struct {
 
 int parse_server_args(int argc, char *argv[], ServerParams *params);
 
-void dostuff (int sock);
+//void dostuff (int sock);
 
 void error(const char *msg)
 {
