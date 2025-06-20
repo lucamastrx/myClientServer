@@ -6,6 +6,18 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netdb.h> 
+#include <bits/getopt_core.h>   //Per getopt, optarg
+
+
+// Parametri per il client
+typedef struct {
+    char *input_file;           // Nome del file da cifrare
+    unsigned long long key;     // Chiave a 64 bit per XOR
+    int p;                      // Grado di parallelismo (numero thread)
+    char *ip;                   // Indirizzo IP del server
+} ClientParams;
+
+int parse_client_args(int argc, char *argv[], ClientParams *params);
 
 void error(const char *msg)
 {
@@ -15,43 +27,55 @@ void error(const char *msg)
 
 int main(int argc, char *argv[])
 {
-    int sockfd, portno, n;
-    struct sockaddr_in serv_addr;
-    struct hostent *server;
+    ClientParams params = {0};
 
-    char buffer[256];
-    if (argc < 3) {
-       fprintf(stderr,"usage %s hostname port\n", argv[0]);
-       exit(0);
+    if (parse_clients_args(argc, argv, &params) != 0) {
+        return EXIT_FAILURE;
     }
-    portno = atoi(argv[2]);
-    sockfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sockfd < 0) 
-        error("ERROR opening socket");
-    server = gethostbyname(argv[1]);
-    if (server == NULL) {
-        fprintf(stderr,"ERROR, no such host\n");
-        exit(0);
+
+}
+
+// Funzione di parsing dei parametri Client
+int parse_client_args(int argc, char *argv[], ClientParams *params) {
+    int opt;
+
+    // Inizializza i valori con le variabili d'ambiente, se presenti
+    params->input_file = getenv("INPUT_FILE");
+    params->ip = getenv("SERVER_IP");
+    
+    char *env_key = getenv("KEY");
+    char *env_p = getenv("P");
+
+    if (env_key) params->key = strtoull(env_key, NULL, 10); //strtoull serve per convertire una stringa in un unsigned long long int
+    if (env_p) params->p = atoi(env_p);                     //atoi converte una stringa in un intero
+
+    // getopt: -f file, -k key, -p parallelismo, -a address
+    while ((opt = getopt(argc, argv, "f:k:p:a:")) != -1) {
+        switch (opt) {
+            case 'f':
+                params->input_file = optarg;
+                break;
+            case 'k':
+                params->key = strtoull(optarg, NULL, 10);
+                break;
+            case 'p':
+                params->p = atoi(optarg);
+                break;
+            case 'a':
+                params->ip = optarg;
+                break;
+            default:
+                fprintf(stderr, "Usage: %s -f input_file -k key -p parallelism -a ip_address\n", argv[0]);
+                return -1;
+        }
     }
-    bzero((char *) &serv_addr, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    bcopy((char *)server->h_addr, 
-         (char *)&serv_addr.sin_addr.s_addr,
-         server->h_length);
-    serv_addr.sin_port = htons(portno);
-    if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0) 
-        error("ERROR connecting");
-    printf("Please enter the message: ");
-    bzero(buffer,256);
-    fgets(buffer,255,stdin);
-    n = write(sockfd,buffer,strlen(buffer));
-    if (n < 0) 
-         error("ERROR writing to socket");
-    bzero(buffer,256);
-    n = read(sockfd,buffer,255);
-    if (n < 0) 
-         error("ERROR reading from socket");
-    printf("%s\n",buffer);
-    close(sockfd);
+
+    // Verifica che i parametri richiesti siano tutti presenti
+    if (!params->input_file || !params->ip || params->key == 0 || params->p == 0) {
+        //fprintf(stderr, "Missing parameters. Provide via command-line or environment.\n");
+        perror("Missing parameters. Provide via command-line or environment");
+        return -1;
+    }
+
     return 0;
 }
