@@ -23,6 +23,8 @@ typedef struct {
 
 int parse_server_args(int argc, char *argv[], ServerParams *params);
 
+void dostuff (int sock);
+
 void error(const char *msg)
 {
     perror(msg);
@@ -171,3 +173,16 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     close(sockfd);
     return 0; 
 */
+
+void dostuff (int sock)
+{
+   int n;
+   char buffer[256];
+      
+   bzero(buffer,256);
+   n = read(sock,buffer,255);
+   if (n < 0) error("ERROR reading from socket");
+   printf("Here is the message: %s\n",buffer);
+   n = write(sock,"I got your message",18);
+   if (n < 0) error("ERROR writing to socket");
+}
