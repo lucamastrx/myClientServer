@@ -35,6 +35,7 @@ typedef struct {
     unsigned long long key;     // Chiave a 64 bit per XOR
     int p;                      // Grado di parallelismo (numero thread)
     char *ip;                   // Indirizzo IP del server
+    int port;                   // Porta su cui è in ascolto il server
 } ClientParams;
 
 int parse_client_args(int argc, char *argv[], ClientParams *params);
@@ -204,12 +205,14 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
     
     char *env_key = getenv("KEY");
     char *env_p = getenv("P");
+    char *env_port = getenv("PORT");
 
     if (env_key) params->key = strtoull(env_key, NULL, 10); //strtoull serve per convertire una stringa in un unsigned long long int
     if (env_p) params->p = atoi(env_p);                     //atoi converte una stringa in un intero
+    if (env_port) params->port = atoi(env_port);
 
     // getopt: -f file, -k key, -p parallelismo, -a address
-    while ((opt = getopt(argc, argv, "f:k:p:a:")) != -1) {
+    while ((opt = getopt(argc, argv, "f:k:p:a:t:")) != -1) {
         switch (opt) {
             case 'f':
                 params->input_file = optarg;
@@ -223,16 +226,20 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
             case 'a':
                 params->ip = optarg;
                 break;
+            case 't':
+                params->port = atoi(optarg);
+                break;
             default:
-                fprintf(stderr, "Usage: %s -f input_file -k key -p parallelism -a ip_address\n", argv[0]);
+                fprintf(stderr, "Usage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
                 return -1;
         }
     }
 
     // Verifica che i parametri richiesti siano tutti presenti
-    if (!params->input_file || !params->ip || params->key == 0 || params->p == 0) {
+    if (!params->input_file || !params->ip || params->key == 0 || params->p == 0 || params->port == 0) {
         //fprintf(stderr, "Missing parameters. Provide via command-line or environment.\n");
         perror("Missing parameters. Provide via command-line or environment");
+        fprintf(stderr, "Usage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
         return -1;
     }
 
