@@ -13,6 +13,7 @@
 #include <sys/wait.h>
 #include <spawn.h>
 #include <bits/sigaction.h> // da togliere
+#include <asm-generic/signal-defs.h>        // non so se serve per SA_RESTART
 
 #define BLOCK 8
 #define CHINB 8
@@ -52,15 +53,22 @@ void error(const char *msg)
     exit(1);
 }
 
-int main(int argc, char *argv[])
-{
+int main(int argc, char *argv[]) {
+    struct sigaction sa;
+    sa.sa_handler = sigchld_handler; // specifica che quando arriva SIGCHLD, il sistema deve chiamare la funzione sigchld_handler()
+    sigemptyset(&sa.sa_mask);        // Inizializza a "vuota" la maschera dei segnali da bloccare durante l’esecuzione dell’handler. Nessun altro segnale sarà bloccato mentre viene eseguito l'handler
+    sa.sa_flags = SA_RESTART;        // riavvia le syscall interrotte da segnali. Fa in modo che se un read(), accept(), ecc. viene interrotto da SIGCHLD, venga automaticamente riavviato invece di fallire con EINTR
+
+    if (sigaction(SIGCHLD, &sa, NULL) == -1) {  // Registra questa azione per il segnale SIGCHLD
+        error("ERROR sigaction");
+    }
+
     ServerParams params = {0};
 
     if (parse_server_args(argc, argv, &params) != 0) {
-        return EXIT_FAILURE;
+        return EXIT_FAILURE;                                              // cambiare con error(messaggio)
     }
-    // printf("p: %d\n", params.p);
-    // printf("t: %d\n", params.port);
+
 
     sigset_t set;
     sigemptyset(&set);
@@ -135,7 +143,7 @@ int main(int argc, char *argv[])
             n = read(newsockfd, header, 16);
             if (n < 0) 
                 error("ERROR receiving header from socket");
-            printf("Received header: %d\nReceived key: %d\n", (int)header[0], (int)header[1]);
+            printf("Received header\nReceived key: %d\n", (int)header[1]);
             size = (int)header[0];
             key = (int)header[1];
 
@@ -176,7 +184,7 @@ int main(int argc, char *argv[])
             sigprocmask(SIG_BLOCK, &set, NULL);
     
             free(buffer);
-
+            printf("Processo figlio (PID %d) eseguito.\n", getpid());
             exit(0);                // When the two processes have completed their conversation this process simply exits.
         }
         else close(newsockfd);      // The parent process closes newsockfd and continue to listen for new connections
@@ -349,9 +357,17 @@ static void* safe_malloc(size_t n, unsigned long line) {
 }
 
 
+
+
 void sigchld_handler(int sig) {
-    (void)sig; // evita warning
+    (void)sig;      // evita warning
+    int status;
+    pid_t pid;
     // Ricicla tutti i figli morti
-    while (waitpid(-1, NULL, WNOHANG) > 0); // WNOHANG evita che il processo si blocchi in attesa di un figlio
-}
-    
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {// WNOHANG evita che il processo si blocchi in attesa di un figlio
+                                                        // waitpid -1 "aspetta qualunque figlio"
+                                                        // while è necessario perché potrebbero morire più figli insieme.
+        printf("Il processo padre (PID %d) ha gestito correttamente la chiusura del processo figlio (PID %d)\n",
+               getpid(), pid);
+    }
+}                                            

@@ -138,7 +138,7 @@ int main(int argc, char *argv[])
     serv_addr.sin_port = htons(portno);             // Contain the port number
 
     if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0)       // NOTE: The connect() function is a blocking call, meaning it will wait until the connection is established or an error occurs.
-        error("ERROR connecting");
+        error("ERROR connecting to server");
     printf("Connected to server at %s:%d successfully.\n", params.ip, portno);
 
     sigprocmask(SIG_BLOCK, &set, NULL); // blocca i segnali in set
@@ -155,7 +155,7 @@ int main(int argc, char *argv[])
     n = write(sockfd, header, sizeof(header));      // manda header al server
     if (n < 0) 
         error("ERROR sending header to socket");
-    printf("Header sent to server: size=%zu, key=%llu\n", L, K);
+    printf("Header sent to server: size=%zu, key=%lu\n", L, K);
 
     n = write(sockfd,buffer,strlen(buffer));        // writes the message to the socket, 
     if (n < 0) 
@@ -172,7 +172,6 @@ int main(int argc, char *argv[])
     // sblocca 
     sigprocmask(SIG_UNBLOCK, &set, NULL);
 
-    printf("%s\n", ack);                          // and displays this reply on the screen (stout).
     close(sockfd);
 
     return 0;
