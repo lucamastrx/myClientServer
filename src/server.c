@@ -73,7 +73,7 @@ int main(int argc, char *argv[])
     unsigned long long int key;
     char *buffer;
     char *s;
-    char *file_output, *fileinput;
+    char *file_output, *file_input;
     FILE* fptr;
 
     // Create a socket using the socket system call
@@ -129,7 +129,7 @@ int main(int argc, char *argv[])
             b = (long) ceil((double) 1.0 * size / BLOCK);
             buffer = SAFEMALLOC(b * BLOCK);
 
-            n = read(newsockfd, buffer, sizeof(buffer));
+            n = read(newsockfd, buffer, size);
             if (n < 0) 
                 error("ERROR receiving file from socket");
             
@@ -140,13 +140,14 @@ int main(int argc, char *argv[])
             sigprocmask(SIG_BLOCK, &set, NULL);
             encdec(size, b, key, p, buffer); // FIXME size, key e buffer arrivano in input, n va calcolato da size
             // scrive file output
-            // file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
-            file_output = s;
-            /* file_output[0] = 0;
+            file_input = "test.txt";
+            file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
+            // file_output = s;
+            file_output[0] = 0;
             strcat(file_output, s);
             strcat(file_output, file_input);
- */
-            fptr = fopen(file_output, "w");
+
+            fptr = fopen(file_output, "wb");
             fwrite(buffer, 1, size, fptr);
     
             fclose(fptr);
