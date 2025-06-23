@@ -13,6 +13,22 @@
 #include <spawn.h>
 #include <bits/sigaction.h> // da togliere
 
+#define BLOCK 8
+#define CHINB 8
+
+typedef struct _th_args_s {
+    int thread_num; 
+    long int len; 
+    char * buffer;
+    unsigned long long int key;
+    int p;
+} th_args_s;
+
+static void* safe_malloc(size_t n, unsigned long line);
+#define SAFEMALLOC(n) safe_malloc(n, __LINE__)
+
+void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
+
 // Struttura che rappresenta tutti i parametri necessari al server
 typedef struct {
     int p;                                              // Grado di parallelismo (numero thread)
@@ -41,10 +57,25 @@ int main(int argc, char *argv[])
     // printf("p: %d\n", params.p);
     // printf("t: %d\n", params.port);
 
-    int sockfd, newsockfd, portno, pid;                 // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGALRM);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGUSR2);
+    sigaddset(&set, SIGTERM);
+
+    int sockfd, newsockfd, portno, pid, p;              // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
     socklen_t clilen;                                   // clilen stores the size of the address of the client. This is needed for the accept system call
     struct sockaddr_in serv_addr, cli_addr;             // sockaddr_in is a structure containing an internet address
-    
+    long n;
+    size_t size;
+    unsigned long long int key;
+    char *buffer;
+    char *s;
+    char *file_output, *fileinput;
+    FILE* fptr;
+
     // Create a socket using the socket system call
     sockfd = socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd < 0) 
@@ -53,6 +84,8 @@ int main(int argc, char *argv[])
     // Initialize the serv_addr structure to zero: bzero() sets the values in a buffer(uses the address) to zero, gived the size of the buffer.
     bzero((char *) &serv_addr, sizeof(serv_addr));
     
+    s = params.s;
+    p = params.p;
     portno = params.port;
     serv_addr.sin_family = AF_INET;                     // Set the address family to Internet. Always set it to the symbolic constant AF_INET
     serv_addr.sin_addr.s_addr = INADDR_ANY;             // indicare su quali interfacce di rete il server deve "ascoltare" le connessioni. For server code. INADDR_ANY is a special address that means "any address". It allows the server to accept connections from any IP address.
@@ -86,6 +119,27 @@ int main(int argc, char *argv[])
             close(sockfd);          // The child process will close sockfd and call dostuff(), 
             dostuff(newsockfd);     // passing the new socket file descriptor as an argument. 
             
+            n = (long) ceil((double) 1.0 * size / BLOCK);
+            buffer = SAFEMALLOC(n * BLOCK);
+            
+            sigprocmask(SIG_BLOCK, &set, NULL);
+            encdec(size, n, key, p, buffer); // FIXME size, key e buffer arrivano in input, n va calcolato da size
+            // scrive file output
+            file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
+            file_output[0] = 0;
+            strcat(file_output, s);
+            strcat(file_output, file_input);
+
+            fptr = fopen(file_output, "wb");
+            fwrite(buffer, 1, size, fptr);
+    
+            fclose(fptr);
+
+            // sblocca signal
+            sigprocmask(SIG_BLOCK, &set, NULL);
+    
+            free(buffer);
+
             exit(0);                // When the two processes have completed their conversation (indicated by dostuff() returning) this process simply exits.
         }
         else close(newsockfd);      // The parent process closes newsockfd and continue to listen for new connections
@@ -95,6 +149,65 @@ int main(int argc, char *argv[])
     return 0; /* we never get here */
 }
 
+
+// Trasforma, ovvero XOR del buffer con chiave
+// ogni thread agisce su elementi di memoria
+// separata e non sovrapposti, quindi 
+// non ha bisogno di semafori
+void *thread_xor_blocks(void *ptr) {
+    th_args_s *my_args;
+    my_args = (th_args_s *) ptr;
+    unsigned long long int * b64;
+    unsigned long long int * key64;
+
+    b64 = (unsigned long long int *) my_args->buffer;
+    key64 = (unsigned long long int *) &my_args->key;
+
+    // le seguenti hanno il solo scopo di 
+    // semplificare la lettura del codice
+    int blocco = 0;
+    
+    // per ogni j da 0 a L, ovvero un numero che e' sicuramente inferiore 
+    // o uguale al numero di blocchi
+    for (int j = 0; j < my_args->len; j++){
+        // il blocco per il thread mp->thread_num e'    
+        blocco = (my_args->thread_num + my_args->p * j);
+        if (blocco >= my_args->len) {
+            // se il blocco e' superiore a L esco
+            break;
+        }
+        b64[blocco] = b64[blocco] ^ key64[0];
+    }
+}
+
+// encode decode con XOR dal buffer
+void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
+    pthread_t *threads;
+    int  *th_retval; // È un array di int usato per controllare se ciascun thread è stato creato correttamente
+    th_args_s *th_args;
+    
+    // allocazione dinamica
+    threads = (pthread_t *) SAFEMALLOC(sizeof(pthread_t) * p);
+    th_retval = (int *) SAFEMALLOC(sizeof(int) * p);
+    th_args = (th_args_s *) SAFEMALLOC(sizeof(th_args_s) * p);
+
+    for (int i = 0; i < p; i++) {
+        th_args[i].thread_num = i;
+        th_args[i].len = n;
+        th_args[i].buffer = buffer;
+        th_args[i].key = key;
+        th_args[i].p = p;
+        th_retval[i] = pthread_create( &threads[i], NULL, thread_xor_blocks, (void*) &th_args[i]);
+    }
+    for (int i = 0; i < p; i++) {
+        pthread_join(threads[i], NULL);
+    }
+
+    free(threads);
+    free(th_retval);
+    free(th_args);
+    
+}
 
 // PARAMS
 
@@ -185,4 +298,15 @@ void dostuff (int sock)
    printf("Here is the message: %s\n",buffer);
    n = write(sock,"I got your message",18);
    if (n < 0) error("ERROR writing to socket");
+}
+
+static void* safe_malloc(size_t n, unsigned long line) {
+    void* m = malloc(n);
+    if (!m)
+    {
+        fprintf(stderr, "[%s:%lu]Out of memory(%lu bytes)\n",
+                __FILE__, line, (unsigned long)n);
+        exit(EXIT_FAILURE);
+    }
+    return m;
 }

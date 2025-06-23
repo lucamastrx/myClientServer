@@ -7,7 +7,27 @@
 #include <netinet/in.h>
 #include <netdb.h> 
 #include <bits/getopt_core.h>   //Per getopt, optarg
+#include <pthread.h>
+#include <sys/stat.h>
+#include <math.h>
+#include <signal.h>
+#include <spawn.h>
 
+#define BLOCK 8
+#define CHINB 8
+
+typedef struct _th_args_s {
+    int thread_num; 
+    long int len; 
+    char * buffer;
+    unsigned long long int key;
+    int p;
+} th_args_s;
+
+static void* safe_malloc(size_t n, unsigned long line);
+#define SAFEMALLOC(n) safe_malloc(n, __LINE__)
+
+void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
 
 // Parametri per il client
 typedef struct {
@@ -33,6 +53,74 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+}
+
+
+static void* safe_malloc(size_t n, unsigned long line) {
+    void* m = malloc(n);
+    if (!m)
+    {
+        fprintf(stderr, "[%s:%lu]Out of memory(%lu bytes)\n",
+                __FILE__, line, (unsigned long)n);
+        exit(EXIT_FAILURE);
+    }
+    return m;
+}
+
+void *thread_xor_blocks(void *ptr) {
+    th_args_s *my_args;
+    my_args = (th_args_s *) ptr;
+    unsigned long long int * b64;
+    unsigned long long int * key64;
+
+    b64 = (unsigned long long int *) my_args->buffer;
+    key64 = (unsigned long long int *) &my_args->key;
+
+    // le seguenti hanno il solo scopo di 
+    // semplificare la lettura del codice
+    int blocco = 0;
+    
+    // per ogni j da 0 a L, ovvero un numero che e' sicuramente inferiore 
+    // o uguale al numero di blocchi
+    for (int j = 0; j < my_args->len; j++){
+        // il blocco per il thread mp->thread_num e'    
+        blocco = (my_args->thread_num + my_args->p * j);
+        if (blocco >= my_args->len) {
+            // se il blocco e' superiore a L esco
+            break;
+        }
+        b64[blocco] = b64[blocco] ^ key64[0];
+    }
+}
+
+
+// encode decode con XOR dal buffer
+void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
+    pthread_t *threads;
+    int  *th_retval; // È un array di int usato per controllare se ciascun thread è stato creato correttamente
+    th_args_s *th_args;
+    
+    // allocazione dinamica
+    threads = (pthread_t *) SAFEMALLOC(sizeof(pthread_t) * p);
+    th_retval = (int *) SAFEMALLOC(sizeof(int) * p);
+    th_args = (th_args_s *) SAFEMALLOC(sizeof(th_args_s) * p);
+
+    for (int i = 0; i < p; i++) {
+        th_args[i].thread_num = i;
+        th_args[i].len = n;
+        th_args[i].buffer = buffer;
+        th_args[i].key = key;
+        th_args[i].p = p;
+        th_retval[i] = pthread_create( &threads[i], NULL, thread_xor_blocks, (void*) &th_args[i]);
+    }
+    for (int i = 0; i < p; i++) {
+        pthread_join(threads[i], NULL);
+    }
+
+    free(threads);
+    free(th_retval);
+    free(th_args);
+    
 }
 
 // Funzione di parsing dei parametri Client
