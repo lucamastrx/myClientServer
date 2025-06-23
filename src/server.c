@@ -242,7 +242,7 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
                 params->port = atoi(optarg);
                 break;
             default:
-                fprintf(stderr, "Usage: %s -p parallelismo, -s prefisso_file, -l connessioni, -t porta\n", argv[0]);
+                fprintf(stderr, "Usage: %s -p parallelism, -s prefix_file, -l connections, -t port\n", argv[0]);
                 return -1;
         }
     }
@@ -250,7 +250,7 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     // Verifica che i parametri richiesti siano tutti presenti
     if (params->p == 0 || !params->s || params->l == 0 || params->port == 0) {
         fprintf(stderr, "Missing parameters. Provide via command-line or environment.\n");
-        fprintf(stderr, "Usage: %s -p parallelismo, -s prefisso_file, -l connessioni, -t porta\n", argv[0]);
+        fprintf(stderr, "Usage: %s -p parallelism, -s prefix_file, -l connections, -t port\n", argv[0]);
         return -1;
     }
 
