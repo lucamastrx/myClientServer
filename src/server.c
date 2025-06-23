@@ -65,10 +65,10 @@ int main(int argc, char *argv[])
     sigaddset(&set, SIGUSR2);
     sigaddset(&set, SIGTERM);
 
-    int sockfd, newsockfd, portno, pid, p;              // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
+    int sockfd, newsockfd, portno, n, pid, p;              // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
     socklen_t clilen;                                   // clilen stores the size of the address of the client. This is needed for the accept system call
     struct sockaddr_in serv_addr, cli_addr;             // sockaddr_in is a structure containing an internet address
-    long n;
+    long b;
     size_t size;
     unsigned long long int key;
     char *buffer;
@@ -117,20 +117,36 @@ int main(int argc, char *argv[])
             error("ERROR on fork");
         if (pid == 0)  {            // The child process will handle the current connection
             close(sockfd);          // The child process will close sockfd and call dostuff(), 
-            dostuff(newsockfd);     // passing the new socket file descriptor as an argument. 
+            // dostuff(newsockfd);     // passing the new socket file descriptor as an argument. 
+            uint64_t header[2];
+            n = read(newsockfd, header, 16);
+            if (n < 0) 
+                error("ERROR receiving header from socket");
+            printf("header: %d\nkey: %d\n", (int)header[0], (int)header[1]);
+            size = (int)header[0];
+            key = (int)header[1];
+
+            b = (long) ceil((double) 1.0 * size / BLOCK);
+            buffer = SAFEMALLOC(b * BLOCK);
+
+            n = read(newsockfd, buffer, sizeof(buffer));
+            if (n < 0) 
+                error("ERROR receiving file from socket");
             
-            n = (long) ceil((double) 1.0 * size / BLOCK);
-            buffer = SAFEMALLOC(n * BLOCK);
+            n = write(newsockfd,"I got your message",18);
+            if (n < 0) error("ERROR writing to socket");
+            
             
             sigprocmask(SIG_BLOCK, &set, NULL);
-            encdec(size, n, key, p, buffer); // FIXME size, key e buffer arrivano in input, n va calcolato da size
+            encdec(size, b, key, p, buffer); // FIXME size, key e buffer arrivano in input, n va calcolato da size
             // scrive file output
-            file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
-            file_output[0] = 0;
+            // file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
+            file_output = s;
+            /* file_output[0] = 0;
             strcat(file_output, s);
             strcat(file_output, file_input);
-
-            fptr = fopen(file_output, "wb");
+ */
+            fptr = fopen(file_output, "w");
             fwrite(buffer, 1, size, fptr);
     
             fclose(fptr);
@@ -287,7 +303,7 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     return 0; 
 */
 
-void dostuff (int sock)
+/* void dostuff (int sock)
 {
    int n;
    char buffer[256];
@@ -298,7 +314,7 @@ void dostuff (int sock)
    printf("Here is the message: %s\n",buffer);
    n = write(sock,"I got your message",18);
    if (n < 0) error("ERROR writing to socket");
-}
+} */
 
 static void* safe_malloc(size_t n, unsigned long line) {
     void* m = malloc(n);

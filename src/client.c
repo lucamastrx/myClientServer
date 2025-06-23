@@ -51,7 +51,7 @@ int main(int argc, char *argv[])
 {
     ClientParams params = {0};
 
-    if (parse_clients_args(argc, argv, &params) != 0) {
+    if (parse_client_args(argc, argv, &params) != 0) {
         return EXIT_FAILURE;
     }
 
@@ -93,6 +93,7 @@ int main(int argc, char *argv[])
                                             // portno is the port number on which the server will listen for connections 
                                             // n is used to store the number of bytes read or written
 
+    portno = params.port;
     struct sockaddr_in serv_addr;               // serv_addr will contain the address of the server to which we want to connect. It is of type struct sockaddr_in.
 
     struct hostent *server;                     // server is a pointer to a structure of type hostent. 
@@ -142,21 +143,30 @@ int main(int argc, char *argv[])
 
     // codifica
     encdec(size, b, key, p, buffer);
+    
+    uint64_t L = (uint64_t)size;
+    uint64_t K = (uint64_t)key;
 
-    n = write(sockfd, size, sizeof(int));
+    uint64_t header[2] = {L, K};
+
+    n = write(sockfd, header, sizeof(header));      // manda header al server
+    if (n < 0) 
+        error("ERROR sending header to socket");
 
     n = write(sockfd,buffer,strlen(buffer));        // writes the message to the socket, 
     if (n < 0) 
         error("ERROR writing to socket");
     
-    n = read(sockfd,buffer,255);                    // reads the reply from the socket, 
+    char ack[19];
+    bzero(ack, 19);
+    n = read(sockfd,ack,18);                    // reads the reply from the socket, 
     if (n < 0) 
          error("ERROR reading from socket");
 
     // sblocca 
     sigprocmask(SIG_UNBLOCK, &set, NULL);
 
-    printf("%s\n",buffer);                          // and displays this reply on the screen (stout).
+    printf("%s\n", ack);                          // and displays this reply on the screen (stout).
     close(sockfd);
 
     return 0;
