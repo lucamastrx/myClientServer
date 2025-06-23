@@ -71,7 +71,7 @@ int main(int argc, char *argv[])
     buffer = SAFEMALLOC(b * BLOCK);
 
     // lettura del file
-    fptr = fopen(file_input, "rb");
+    fptr = fopen(file_input, "rb");                         // NON SAFE
     int butta = fread(buffer, 1, size, fptr);
     // padding
     for (int i=0; i < (b * BLOCK - size); i++) {
@@ -113,6 +113,7 @@ int main(int argc, char *argv[])
 
     if (sockfd < 0) 
         error("ERROR opening socket");
+    printf("Socket created successfully.\n");
 
     /*The variable argv[1] contains the name of a host on the Internet, es cs.sapienza.edu 
        The function: struct hostent *gethostbyname(char *name)
@@ -138,11 +139,13 @@ int main(int argc, char *argv[])
 
     if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0)       // NOTE: The connect() function is a blocking call, meaning it will wait until the connection is established or an error occurs.
         error("ERROR connecting");
+    printf("Connected to server at %s:%d successfully.\n", params.ip, portno);
 
     sigprocmask(SIG_BLOCK, &set, NULL); // blocca i segnali in set
 
     // codifica
     encdec(size, b, key, p, buffer);
+    printf("File encoded successfully.\n");
     
     uint64_t L = (uint64_t)size;
     uint64_t K = (uint64_t)key;
@@ -152,16 +155,19 @@ int main(int argc, char *argv[])
     n = write(sockfd, header, sizeof(header));      // manda header al server
     if (n < 0) 
         error("ERROR sending header to socket");
+    printf("Header sent to server: size=%zu, key=%llu\n", L, K);
 
     n = write(sockfd,buffer,strlen(buffer));        // writes the message to the socket, 
     if (n < 0) 
         error("ERROR writing to socket");
+    printf("File sent to server.\n");
     
     char ack[19];
     bzero(ack, 19);
     n = read(sockfd,ack,18);                    // reads the reply from the socket, 
     if (n < 0) 
          error("ERROR reading from socket");
+    printf("Received acknowledgment from server: %s\n", ack);
 
     // sblocca 
     sigprocmask(SIG_UNBLOCK, &set, NULL);
@@ -189,10 +195,6 @@ int main(int argc, char *argv[])
     close(sockfd);
     return 0;
     */
-
-
-
-
 
 }
 

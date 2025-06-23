@@ -65,7 +65,7 @@ int main(int argc, char *argv[])
     sigaddset(&set, SIGUSR2);
     sigaddset(&set, SIGTERM);
 
-    int sockfd, newsockfd, portno, n, pid, p;              // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
+    int sockfd, newsockfd, portno, n, pid, p;           // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
     socklen_t clilen;                                   // clilen stores the size of the address of the client. This is needed for the accept system call
     struct sockaddr_in serv_addr, cli_addr;             // sockaddr_in is a structure containing an internet address
     long b;
@@ -79,7 +79,8 @@ int main(int argc, char *argv[])
     // Create a socket using the socket system call
     sockfd = socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd < 0) 
-    error("ERROR opening socket");
+        error("ERROR opening socket");
+    printf("Socket created successfully.\n");
     
     // Initialize the serv_addr structure to zero: bzero() sets the values in a buffer(uses the address) to zero, gived the size of the buffer.
     bzero((char *) &serv_addr, sizeof(serv_addr));
@@ -97,9 +98,11 @@ int main(int argc, char *argv[])
     if (bind(sockfd, (struct sockaddr *) &serv_addr,    // bind() system call binds a socket to an address, in this case the address of the current host and port number on which the server will run
             sizeof(serv_addr)) < 0)                     // It takes three arguments, the socket file descriptor, the address to which is bound, and the size of the address to which it is bound. The second argument is a pointer to a structure of type sockaddr, but what is passed in is a structure of type sockaddr_in, and so this must be cast to the correct type
             error("ERROR on binding");
+    printf("Socket bound to port %d successfully.\n", portno);
 
     // The listen() system call marks the socket as a passive socket, which means it will be used to accept incoming connections. The second argument specifies the maximum number of pending connections that can be queued up before the server starts rejecting new connections.
     listen(sockfd,5);                                   // Prepara il socket a ricevere connessioni in entrata, mettendolo in modalità "ascolto". Fino a quel momento, il socket è solo definito ma non in ascolto.
+    printf("Server is listening on port %d.\n", portno);
 
     clilen = sizeof(cli_addr);
 
@@ -110,19 +113,24 @@ int main(int argc, char *argv[])
                                                         // The second argument is a reference pointer to the address of the client on the other end of the connection, and the third argument is the size of this structure.
         if (newsockfd < 0) 
             error("ERROR on accept");
+        printf("Connection accepted from client.\n");
 
         pid = fork();               // After a connection is established, call fork() to create a new process to handle the connection
-        
+        printf("Forked process with PID: %d\n", pid);
+
         if (pid < 0)
             error("ERROR on fork");
         if (pid == 0)  {            // The child process will handle the current connection
+            printf("Child process handling connection.\n");
             close(sockfd);          // The child process will close sockfd and call dostuff(), 
-            // dostuff(newsockfd);     // passing the new socket file descriptor as an argument. 
+
             uint64_t header[2];
+
+            // passing the new socket file descriptor
             n = read(newsockfd, header, 16);
             if (n < 0) 
                 error("ERROR receiving header from socket");
-            printf("header: %d\nkey: %d\n", (int)header[0], (int)header[1]);
+            printf("Received header: %d\nReceived key: %d\n", (int)header[0], (int)header[1]);
             size = (int)header[0];
             key = (int)header[1];
 
@@ -132,13 +140,20 @@ int main(int argc, char *argv[])
             n = read(newsockfd, buffer, size);
             if (n < 0) 
                 error("ERROR receiving file from socket");
+            printf("Received file of size: %zu bytes\n", size);
             
-            n = write(newsockfd,"I got your message",18);
-            if (n < 0) error("ERROR writing to socket");
-            
-            
+            // blocca i segnali in set
             sigprocmask(SIG_BLOCK, &set, NULL);
             encdec(size, b, key, p, buffer); // FIXME size, key e buffer arrivano in input, n va calcolato da size
+            printf("File decoded successfully.\n");
+            
+            // manda l'ack al client 
+            n = write(newsockfd,"I got your message",18);
+            if (n < 0) 
+                error("ERROR writing to socket");
+            printf("Acknowledgment sent to client.\n");
+            
+
             // scrive file output
             file_input = "test.txt";
             file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
@@ -147,7 +162,7 @@ int main(int argc, char *argv[])
             strcat(file_output, s);
             strcat(file_output, file_input);
 
-            fptr = fopen(file_output, "wb");
+            fptr = fopen(file_output, "wb");                // NON SAFE
             fwrite(buffer, 1, size, fptr);
     
             fclose(fptr);
@@ -157,13 +172,13 @@ int main(int argc, char *argv[])
     
             free(buffer);
 
-            exit(0);                // When the two processes have completed their conversation (indicated by dostuff() returning) this process simply exits.
+            exit(0);                // When the two processes have completed their conversation this process simply exits.
         }
         else close(newsockfd);      // The parent process closes newsockfd and continue to listen for new connections
     }                               // Because all of this code is in an infinite loop, it will return to the accept statement to wait for the next connection.
 
     close(sockfd);
-    return 0; /* we never get here */
+    return 0;
 }
 
 
