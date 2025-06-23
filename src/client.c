@@ -40,6 +40,7 @@ typedef struct {
 } ClientParams;
 
 int parse_client_args(int argc, char *argv[], ClientParams *params);
+unsigned long long int convert_string_key(const char *str);
 
 void error(const char *msg)
 {
@@ -277,7 +278,7 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
     char *env_p = getenv("P");
     char *env_port = getenv("PORT");
 
-    if (env_key) params->key = strtoull(env_key, NULL, 10); //strtoull serve per convertire una stringa in un unsigned long long int
+    if (env_key) params->key = convert_string_key(env_key); 
     if (env_p) params->p = atoi(env_p);                     //atoi converte una stringa in un intero
     if (env_port) params->port = atoi(env_port);
 
@@ -288,7 +289,7 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
                 params->input_file = optarg;
                 break;
             case 'k':
-                params->key = strtoull(optarg, NULL, 10);
+                params->key = convert_string_key(optarg);
                 break;
             case 'p':
                 params->p = atoi(optarg);
@@ -313,5 +314,26 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
         return -1;
     }
 
+    // Verifica che la porta sia compresa tra 1 e 65535
+    if (params->port < 1 || params->port > 65535) {
+        error("Error: port must be between 1 and 65535");
+        return -1;
+    }
+
     return 0;
+}
+
+// Converte una stringa in un intero lungo senza segno (unsigned long long int)
+unsigned long long int convert_string_key(const char *str) {
+    unsigned long long int result = 0;
+    size_t len = strlen(str);
+    // Controlla che la lunghezza della stringa sia valida (64 bit = 8 byte)
+    if (len > 8) {
+        error ("Error: the key must not exceed 8 characters in lenght");
+    }
+    // Converte ogni carattere in un byte e lo posiziona correttamente
+    for (size_t i = 0; i < len; ++i) {
+        result |= ((unsigned long long int)(unsigned char)str[i]) << (8 * (len -i - 1));
+    }
+    return result;
 }

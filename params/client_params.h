@@ -11,6 +11,7 @@ typedef struct {
     unsigned long long key;     // Chiave a 64 bit per XOR
     int p;                      // Grado di parallelismo (numero thread)
     char *ip;                   // Indirizzo IP del server
+    int port;
 } ClientParams;
 
 // Prototipi delle funzioni
