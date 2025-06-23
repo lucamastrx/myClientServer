@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <math.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <spawn.h>
 #include <bits/sigaction.h> // da togliere
 
@@ -38,6 +39,10 @@ typedef struct {
 } ServerParams;
 
 int parse_server_args(int argc, char *argv[], ServerParams *params);
+
+// Handler per il segnale SIGCHLD
+// Questo gestore viene chiamato quando un processo figlio termina. serve per evitare processi zombie.
+void sigchld_handler(int sig);
 
 //void dostuff (int sock);
 
@@ -342,3 +347,11 @@ static void* safe_malloc(size_t n, unsigned long line) {
     }
     return m;
 }
+
+
+void sigchld_handler(int sig) {
+    (void)sig; // evita warning
+    // Ricicla tutti i figli morti
+    while (waitpid(-1, NULL, WNOHANG) > 0); // WNOHANG evita che il processo si blocchi in attesa di un figlio
+}
+    
