@@ -12,6 +12,7 @@
 #include <math.h>
 #include <signal.h>
 #include <spawn.h>
+#include <bits/sigaction.h>
 
 #define BLOCK 8
 #define CHINB 8
@@ -54,6 +55,40 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+    const char *file_input = params.input_file;
+    int p = params.p;
+    unsigned long long int key = params.key;
+    struct stat st;
+    size_t size;
+    long b; // numero blocchi
+    char *buffer;
+    FILE* fptr;
+
+    // size del file
+    stat(file_input, &st);
+    size = st.st_size; // L
+    b = (long) ceil((double) 1.0 * size / BLOCK); // numero di blocchi
+    buffer = SAFEMALLOC(b * BLOCK);
+
+    // lettura del file
+    fptr = fopen(file_input, "rb");
+    int butta = fread(buffer, 1, size, fptr);
+    // padding
+    for (int i=0; i < (b * BLOCK - size); i++) {
+        buffer[size + i] = 0;
+    }
+    fclose(fptr);
+
+    // signal
+    sigset_t set;               // insieme di segnali da bloccare 
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);    // aggiunge segnale al set
+    sigaddset(&set, SIGALRM);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGUSR2);
+    sigaddset(&set, SIGTERM);
+    
+
     int sockfd, portno, n;                  // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
                                             // portno is the port number on which the server will listen for connections 
                                             // n is used to store the number of bytes read or written
@@ -71,8 +106,7 @@ int main(int argc, char *argv[])
                                         Host addresses are returned in network byte order
         }; */
 
-    char buffer[256];
-
+    
     // Create a socket using the socket system call
     sockfd = socket(AF_INET, SOCK_STREAM, 0);
 
@@ -104,8 +138,33 @@ int main(int argc, char *argv[])
     if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0)       // NOTE: The connect() function is a blocking call, meaning it will wait until the connection is established or an error occurs.
         error("ERROR connecting");
 
+    sigprocmask(SIG_BLOCK, &set, NULL); // blocca i segnali in set
+
+    // codifica
+    encdec(size, b, key, p, buffer);
+
+    n = write(sockfd, size, sizeof(int));
+
+    n = write(sockfd,buffer,strlen(buffer));        // writes the message to the socket, 
+    if (n < 0) 
+        error("ERROR writing to socket");
+    
+    n = read(sockfd,buffer,255);                    // reads the reply from the socket, 
+    if (n < 0) 
+         error("ERROR reading from socket");
+
+    // sblocca 
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
+
+    printf("%s\n",buffer);                          // and displays this reply on the screen (stout).
+    close(sockfd);
+
+    return 0;
+    
+
     /*
     // The remaining code should be fairly clear.     
+    char buffer[256];
     printf("Please enter the message: ");           // It prompts the user to enter a message,
     bzero(buffer,256);
     fgets(buffer,255,stdin);                        // uses fgets to read the message from stdin, 
