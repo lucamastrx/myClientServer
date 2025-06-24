@@ -320,7 +320,7 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
 
     // Verifica che la porta sia compresa tra 1 e 65535
     if (params->port < 1 || params->port > 65535) {
-        fprintf(stderr, "Error: port must be between 1 and 65535\n");
+        error("Error: port must be between 1 and 65535\n");
         return -1;
     }
 
