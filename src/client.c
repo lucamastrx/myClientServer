@@ -153,6 +153,8 @@ int main(int argc, char *argv[])
 
     uint64_t header[2] = {L, K};
 
+    // sleep(30);  // Attende 30 secondi // RIGA PER TESTARE LE CONNESSIONI CONCORRENTI NEL SERVER (non toccare)
+
     n = write(sockfd, header, sizeof(header));      // manda header al server
     if (n < 0) 
         error("ERROR sending header to socket");

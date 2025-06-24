@@ -14,6 +14,8 @@
 #include <spawn.h>
 #include <bits/sigaction.h> // da togliere
 #include <asm-generic/signal-defs.h>        // non so se serve per SA_RESTART
+#include <semaphore.h>
+#include <sys/mman.h>
 
 #define BLOCK 8
 #define CHINB 8
@@ -33,10 +35,10 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
 
 // Struttura che rappresenta tutti i parametri necessari al server
 typedef struct {
-    int p;                                              // Grado di parallelismo (numero thread)
-    char *s;                                            // Prefisso per il nome dei file di output
-    int l;                                              // Numero di connessioni concorrentemente gestite dal server
-    int port;                                           // Porta su cui è in ascolto il server
+    int p;                                      // Grado di parallelismo (numero thread)
+    char *s;                                    // Prefisso per il nome dei file di output
+    int l;                                      // Numero di connessioni concorrentemente gestite dal server
+    int port;                                   // Porta su cui è in ascolto il server
 } ServerParams;
 
 int parse_server_args(int argc, char *argv[], ServerParams *params);
@@ -45,19 +47,20 @@ int parse_server_args(int argc, char *argv[], ServerParams *params);
 // Questo gestore viene chiamato quando un processo figlio termina. serve per evitare processi zombie.
 void sigchld_handler(int sig);
 
-//void dostuff (int sock);
-
-void error(const char *msg)
-{
+void error(const char *msg) {
     perror(msg);
     exit(1);
 }
 
+// DICHIARAZIONI GLOBALI
+sem_t *sem;                                     // semaforo per gestire il numero di connessioni concorrenti
+int max_connections = 1;                        // numero massimo di connessioni concorrenti gestite dal server
+
 int main(int argc, char *argv[]) {
     struct sigaction sa;
-    sa.sa_handler = sigchld_handler; // specifica che quando arriva SIGCHLD, il sistema deve chiamare la funzione sigchld_handler()
-    sigemptyset(&sa.sa_mask);        // Inizializza a "vuota" la maschera dei segnali da bloccare durante l’esecuzione dell’handler. Nessun altro segnale sarà bloccato mentre viene eseguito l'handler
-    sa.sa_flags = SA_RESTART;        // riavvia le syscall interrotte da segnali. Fa in modo che se un read(), accept(), ecc. viene interrotto da SIGCHLD, venga automaticamente riavviato invece di fallire con EINTR
+    sa.sa_handler = sigchld_handler;            // specifica che quando arriva SIGCHLD, il sistema deve chiamare la funzione sigchld_handler()
+    sigemptyset(&sa.sa_mask);                   // Inizializza a "vuota" la maschera dei segnali da bloccare durante l’esecuzione dell’handler. Nessun altro segnale sarà bloccato mentre viene eseguito l'handler
+    sa.sa_flags = SA_RESTART;                   // riavvia le syscall interrotte da segnali. Fa in modo che se un read(), accept(), ecc. viene interrotto da SIGCHLD, venga automaticamente riavviato invece di fallire con EINTR
 
     if (sigaction(SIGCHLD, &sa, NULL) == -1) {  // Registra questa azione per il segnale SIGCHLD
         error("ERROR sigaction");
@@ -66,10 +69,25 @@ int main(int argc, char *argv[]) {
     ServerParams params = {0};
 
     if (parse_server_args(argc, argv, &params) != 0) {
-        return EXIT_FAILURE;                                              // cambiare con error(messaggio)
+        return EXIT_FAILURE;                                             // cambiare con error(messaggio)
     }
 
+    // Inizializza il semaforo per gestire il numero di connessioni concorrenti
+    max_connections = params.l;                                          // Numero massimo di connessioni concorrenti gestite dal server (fornito come parametro in input)
+    // semaforo in memoria condivisa anonima
+    sem = mmap(NULL, sizeof(sem_t), PROT_READ | PROT_WRITE,              // alloca memoria condivisa anonima (senza file) per il semaforo
+               MAP_SHARED | MAP_ANONYMOUS, -1, 0);                       // MAP_SHARED: figli possono accedere a quella memoria.
+    if (sem == MAP_FAILED) {
+        error("ERROR mmap");
+    }
 
+    sem_init(sem, 1, max_connections);                                   
+                                                                         
+    if (sem_init(sem, 1, max_connections) == -1) {                       // inizializza con max_connections disponibili
+    error("sem_init");                                                  // 1: significa che il semaforo è condiviso tra processi
+    }
+
+    
     sigset_t set;
     sigemptyset(&set);
     sigaddset(&set, SIGINT);
@@ -94,6 +112,10 @@ int main(int argc, char *argv[]) {
     if (sockfd < 0) 
         error("ERROR opening socket");
     printf("Socket created successfully.\n");
+    // Set the socket options to allow reuse of the address
+    // This is useful if the server is restarted quickly after a crash or shutdown, allowing it
+    int opt = 1;
+    setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     
     // Initialize the serv_addr structure to zero: bzero() sets the values in a buffer(uses the address) to zero, gived the size of the buffer.
     bzero((char *) &serv_addr, sizeof(serv_addr));
@@ -114,28 +136,34 @@ int main(int argc, char *argv[]) {
     printf("Socket bound to port %d successfully.\n", portno);
 
     // The listen() system call marks the socket as a passive socket, which means it will be used to accept incoming connections. The second argument specifies the maximum number of pending connections that can be queued up before the server starts rejecting new connections.
-    listen(sockfd,5);                                   // Prepara il socket a ricevere connessioni in entrata, mettendolo in modalità "ascolto". Fino a quel momento, il socket è solo definito ma non in ascolto.
+    listen(sockfd,10);                                  // Prepara il socket a ricevere connessioni in entrata, mettendolo in modalità "ascolto". Fino a quel momento, il socket è solo definito ma non in ascolto.
     printf("Server is listening on port %d.\n", portno);
 
     clilen = sizeof(cli_addr);
 
     while (1) {
+        // Wait for a client to connect to the server
+        sem_wait(sem);                                  // Attende che ci sia un posto libero nel semaforo, ovvero che un processo figlio abbia terminato e abbia liberato un posto.
+
         // accept() returns a new file descriptor, and all communication on this connection should be done using the new file descriptor.
         newsockfd = accept(sockfd,                      // accept() system call causes the PROCESS TO BLOCK UNTIL A CLIENT CONNECTS TO THE SERVER.
             (struct sockaddr *) &cli_addr, &clilen);    // It wakes up the process when a connection from a client has been successfully established.
                                                         // The second argument is a reference pointer to the address of the client on the other end of the connection, and the third argument is the size of this structure.
-        if (newsockfd < 0) 
-            error("ERROR on accept");
+        if (newsockfd < 0) {
+            sem_post(sem);                              // rilascia il posto se fallisce
+            perror("ERROR on accept");
+            continue;                                   // Continua il ciclo per accettare nuove connessioni          
+        }                                 
         printf("Connection accepted from client.\n");
 
-        pid = fork();               // After a connection is established, call fork() to create a new process to handle the connection
+        pid = fork();                                   // After a connection is established, call fork() to create a new process to handle the connection
         printf("Forked process with PID: %d\n", pid);
 
         if (pid < 0)
             error("ERROR on fork");
-        if (pid == 0)  {            // The child process will handle the current connection
+        if (pid == 0)  {                                // The child process will handle the current connection
             printf("Child process handling connection.\n");
-            close(sockfd);          // The child process will close sockfd and call dostuff(), 
+            close(sockfd);                              // The child process closes sockfd 
 
             uint64_t header[2];
 
@@ -191,6 +219,8 @@ int main(int argc, char *argv[]) {
     }                               // Because all of this code is in an infinite loop, it will return to the accept statement to wait for the next connection.
 
     close(sockfd);
+    sem_destroy(sem);               // libera le risorse interne al semaforo
+    munmap(sem, sizeof(sem_t));     // dealloca la memoria condivisa anonima
     return 0;
 }
 
@@ -251,10 +281,7 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
     free(threads);
     free(th_retval);
     free(th_args);
-    
 }
-
-// PARAMS
 
 // Funzione di parsing dei parametri Server
 int parse_server_args(int argc, char *argv[], ServerParams *params) {
@@ -308,49 +335,6 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     return 0;
 }
 
-
-
-
-
-
-/*
-    // *** NOTE: we would only get to this point AFTER a CLIENT has successfully CONNECTED to our server. ***
-
-    bzero(buffer,256); // Clear the buffer by setting all bytes to zero. This is important to ensure that we do not read any garbage data from the buffer.
-
-    // Read data from the client
-    // The read() system call reads data from the socket into the buffer. It returns the number of bytes read.
-    n = read(newsockfd,buffer,255); // It will read either the total number of characters in the socket or 255, whichever is less.
-    // Note also that the read() will block until there is something for it to read in the socket, i.e. after the client has executed a write()
-
-    if (n < 0) 
-        error("ERROR reading from socket");
-
-    printf("Here is the message: %s\n",buffer);
-
-    n = write(newsockfd,"I got your message",18);
-
-    if (n < 0) 
-        error("ERROR writing to socket");
-
-    close(newsockfd);
-    close(sockfd);
-    return 0; 
-*/
-
-/* void dostuff (int sock)
-{
-   int n;
-   char buffer[256];
-      
-   bzero(buffer,256);
-   n = read(sock,buffer,255);
-   if (n < 0) error("ERROR reading from socket");
-   printf("Here is the message: %s\n",buffer);
-   n = write(sock,"I got your message",18);
-   if (n < 0) error("ERROR writing to socket");
-} */
-
 static void* safe_malloc(size_t n, unsigned long line) {
     void* m = malloc(n);
     if (!m)
@@ -362,17 +346,15 @@ static void* safe_malloc(size_t n, unsigned long line) {
     return m;
 }
 
-
-
-
 void sigchld_handler(int sig) {
     (void)sig;      // evita warning
     int status;
     pid_t pid;
-    // Ricicla tutti i figli morti
-    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {// WNOHANG evita che il processo si blocchi in attesa di un figlio
+    // pulire i processi zombie senza bloccare.         // Ricicla tutti i figli morti.         
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) { // WNOHANG evita che il processo si blocchi in attesa di un figlio
                                                         // waitpid -1 "aspetta qualunque figlio"
                                                         // while è necessario perché potrebbero morire più figli insieme.
+        sem_post(sem);  // libera un posto nel semaforo. indica che una nuova connessione può essere accettata.                                         
         printf("Il processo padre (PID %d) ha gestito correttamente la chiusura del processo figlio (PID %d)\n",
                getpid(), pid);
     }
