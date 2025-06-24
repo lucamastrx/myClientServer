@@ -72,8 +72,17 @@ int main(int argc, char *argv[])
     buffer = SAFEMALLOC(b * BLOCK);
 
     // lettura del file
-    fptr = fopen(file_input, "rb");                         // NON SAFE
-    int butta = fread(buffer, 1, size, fptr);
+    fptr = fopen(file_input, "rb");
+    if (fptr == NULL) {
+        perror("Errore nell'apertura del file in lettura");
+        exit(EXIT_FAILURE);
+    }
+    int bytes_read = fread(buffer, 1, size, fptr);
+    if (bytes_read != size) {
+        perror("Errore nella lettura del file");
+        fclose(fptr);
+        exit(EXIT_FAILURE);
+    }
     // padding
     for (int i=0; i < (b * BLOCK - size); i++) {
         buffer[size + i] = 0;
@@ -255,9 +264,20 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
         th_args[i].key = key;
         th_args[i].p = p;
         th_retval[i] = pthread_create( &threads[i], NULL, thread_xor_blocks, (void*) &th_args[i]);
+        if (th_retval[i] != 0) {
+            fprintf(stderr, "Errore nella creazione del thread %d: %s\n", i, strerror(th_retval[i]));
+            free(threads);
+            free(th_retval);
+            free(th_args);
+            exit(EXIT_FAILURE);
+        }
     }
     for (int i = 0; i < p; i++) {
-        pthread_join(threads[i], NULL);
+        int ret = pthread_join(threads[i], NULL);
+        if (ret != 0) {
+            fprintf(stderr, "Errore in pthread_join per il thread %d: %s\n", i, strerror(ret));
+            exit(EXIT_FAILURE);
+        }
     }
 
     free(threads);

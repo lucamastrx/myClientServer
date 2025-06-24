@@ -1,4 +1,5 @@
 #include "encdec.h"
+#include <bits/sigaction.h>
 
 static void* safe_malloc(size_t n, unsigned long line) {
     void* m = malloc(n);
@@ -45,7 +46,7 @@ void *thread_xor_blocks(void *ptr) {
 // encode decode con XOR dal buffer
 void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
     pthread_t *threads;
-    int  *th_retval;
+    int  *th_retval; // È un array di int usato per controllare se ciascun thread è stato creato correttamente
     th_args_s *th_args;
     
     // allocazione dinamica
@@ -60,9 +61,20 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
         th_args[i].key = key;
         th_args[i].p = p;
         th_retval[i] = pthread_create( &threads[i], NULL, thread_xor_blocks, (void*) &th_args[i]);
+        if (th_retval[i] != 0) {
+            fprintf(stderr, "Errore nella creazione del thread %d: %s\n", i, strerror(th_retval[i]));
+            free(threads);
+            free(th_retval);
+            free(th_args);
+            exit(EXIT_FAILURE);
+        }
     }
     for (int i = 0; i < p; i++) {
-        pthread_join(threads[i], NULL);
+        int ret = pthread_join(threads[i], NULL);
+        if (ret != 0) {
+            fprintf(stderr, "Errore in pthread_join per il thread %d: %s\n", i, strerror(ret));
+            exit(EXIT_FAILURE);
+        }
     }
 
     free(threads);
@@ -95,22 +107,45 @@ int main(int argc, char const *argv[]) {
     stat(file_input, &st);
     size = st.st_size; // L
     n = (long) ceil((double) 1.0 * size / BLOCK); // numero di blocchi
-    
+    // printf("%ld\n", n);
     // allocazione dinamica
     buffer = SAFEMALLOC(n * BLOCK);
     
     // lettura del file
     fptr = fopen(file_input, "rb");
-    int butta = fread(buffer, 1, size, fptr);
+    if (fptr == NULL) {
+        perror("Errore nell'apertura del file in lettura");
+        exit(EXIT_FAILURE);
+    }
+    int bytes_read = fread(buffer, 1, size, fptr);
+    if (bytes_read != size) {
+        perror("Errore nella lettura del file");
+        fclose(fptr);
+        exit(EXIT_FAILURE);
+    }
     // padding
     for (int i=0; i < (n * BLOCK - size); i++) {
         buffer[size + i] = 0;
     }
     fclose(fptr);
     
+    // signal
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGALRM);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGUSR2);
+    sigaddset(&set, SIGTERM);
+    sigprocmask(SIG_BLOCK, &set, NULL);
+
     // codifica
     encdec(size, n, key, p_client, buffer);
     
+    // invio a server
+
+    // sblocca 
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
     
     // SERVER
     // input: p grado parallelismo, stringa s prefisso nome output (l num connessioni e num port)
@@ -118,12 +153,15 @@ int main(int argc, char const *argv[]) {
     // divide il buffer in n blocchi (n=len buffer / 64 o L/64 come per client)
     // encdec: prende buffer, n, K, p : crea thread e fa xor
     // crea file output
-    const int p_server = 11;
+    const int p_server = 650;
     const char *s = "decod_";
     char *file_output; // = "decod_demo_file.txt";
     // buffer
     // len
     // key
+
+    // blocca signal
+    sigprocmask(SIG_BLOCK, &set, NULL);
 
     // decodifica
     encdec(size, n, key, p_server, buffer);
@@ -135,9 +173,21 @@ int main(int argc, char const *argv[]) {
     strcat(file_output, file_input);
 
     fptr = fopen(file_output, "wb");
-    fwrite(buffer, 1, size, fptr);
+    if (fptr == NULL) {
+        perror("Errore nell'apertura del file in scrittura");
+        exit(EXIT_FAILURE);
+    }
+    size_t byte_written = fwrite(buffer, 1, size, fptr);
+    if (byte_written != size) {
+        perror("Errore nella scrittura del file");
+        fclose(fptr);
+        exit(EXIT_FAILURE);
+    }
     
     fclose(fptr);
+
+    // sblocca signal
+    sigprocmask(SIG_BLOCK, &set, NULL);
     
     free(buffer);
     return 0;
