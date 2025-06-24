@@ -4,6 +4,11 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <math.h>
+#include <signal.h>
+#include <spawn.h>
+
+// #include <sys/wait.h>
+// <spawn.h>, or <sys/select.h>
 
 /* numero di blocchi da 64 bit
  * 100 * 8 (byte) = 800 byte
