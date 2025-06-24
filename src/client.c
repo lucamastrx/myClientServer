@@ -328,9 +328,7 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
 
     // Verifica che i parametri richiesti siano tutti presenti
     if (!params->input_file || !params->ip || params->key == 0 || params->p == 0 || params->port == 0) {
-        //fprintf(stderr, "Missing parameters. Provide via command-line or environment.\n");
-        perror("Missing parameters. Provide via command-line or environment");
-        fprintf(stderr, "Usage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
+        fprintf(stderr, "Missing parameters. Provide via command-line or environment\nUsage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
         return -1;
     }
 
