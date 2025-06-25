@@ -102,7 +102,7 @@ int main(int argc, char *argv[]) {
     long b;
     size_t size;
     unsigned long long int key;
-    char *buffer;
+    void *buffer;
     char *s;
     char *file_output, *file_input;
     FILE* fptr;
@@ -171,23 +171,23 @@ int main(int argc, char *argv[]) {
             n = read(newsockfd, header, 16);
             if (n < 0) 
                 error("ERROR receiving header from socket");
-            printf("Received header\nReceived key: %d\n", (int)header[1]);
-            size = (int)header[0];
-            key = (int)header[1];
+            printf("Received header\nReceived key: %llu\n", (unsigned long long) header[1]);
+            size = (size_t)header[0];
+            key = (unsigned long long) header[1];
 
             b = (long) ceil((double) 1.0 * size / BLOCK);
-            buffer = SAFEMALLOC(b * BLOCK);
+            buffer = SAFEMALLOC((b * BLOCK));
 
-            n = read(newsockfd, buffer, size);
+            n = read(newsockfd, buffer, (b*BLOCK));
             if (n < 0) 
                 error("ERROR receiving file from socket");
             printf("Received file of size: %zu bytes\n", size);
-            
+
             // blocca i segnali in set
             sigprocmask(SIG_BLOCK, &set, NULL);
             encdec(size, b, key, p, buffer); // FIXME size, key e buffer arrivano in input, n va calcolato da size
             printf("File decoded successfully.\n");
-            
+
             // manda l'ack al client 
             n = write(newsockfd,"I got your message",18);
             if (n < 0) 

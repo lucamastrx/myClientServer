@@ -12,10 +12,12 @@
 #include <math.h>
 #include <signal.h>
 #include <spawn.h>
+#include <ctype.h>
 #include <bits/sigaction.h>
 
 #define BLOCK 8
 #define CHINB 8
+#define MAX64 18446744073709551615UL
 
 typedef struct _th_args_s {
     int thread_num; 
@@ -55,7 +57,7 @@ int main(int argc, char *argv[])
     if (parse_client_args(argc, argv, &params) != 0) {
         return EXIT_FAILURE;
     }
-
+    
     const char *file_input = params.input_file;
     int p = params.p;
     unsigned long long int key = params.key;
@@ -156,7 +158,7 @@ int main(int argc, char *argv[])
     // codifica
     encdec(size, b, key, p, buffer);
     printf("File encoded successfully.\n");
-    
+
     uint64_t L = (uint64_t)size;
     uint64_t K = (uint64_t)key;
 
@@ -169,7 +171,7 @@ int main(int argc, char *argv[])
         error("ERROR sending header to socket");
     printf("Header sent to server: size=%zu, key=%lu\n", L, K);
 
-    n = write(sockfd,buffer,strlen(buffer));        // writes the message to the socket, 
+    n = write(sockfd, buffer, b * BLOCK);        // writes the message to the socket, 
     if (n < 0) 
         error("ERROR writing to socket");
     printf("File sent to server.\n");
@@ -346,10 +348,61 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
 // Converte una stringa in un intero lungo senza segno (unsigned long long int)
 unsigned long long int convert_string_key(const char *str) {
     unsigned long long int result = 0;
+
     size_t len = strlen(str);
+    int start = -1;
+    // 0 e' un numero, 1 e' una stringa
+    int number = 0; 
+    char *nuovastr;
+
+    // is number dopo un numero indefinito di spazi
+    // in start conservo il primo digit
+    for (int i=0; i < len; i++) {
+        if (isspace(str[i])) {
+            continue;
+        }
+        if (!isdigit(str[i])) {
+            start = -1;
+            number = 1;
+            break;
+        }
+        if (isdigit(str[1])){
+            start = i;
+            break;
+        }
+    }
+    
+    // potrebbe essere un numero
+    if (start >= 0) {
+        for (int i=start; i < len; i++) {
+            if (!isdigit(str[i])) {
+                // non e' un numero
+                number = 1;
+            }
+        }
+    }
+    
+    if (number == 0) {
+        result = strtoull(str, NULL, 10);
+        if ((result > 0) && (result <= MAX64)) {
+            // si crea da result una stringa con sprintf che
+            // deve essere uguale a str+start 
+            // altrimenti errore e uscita
+            nuovastr = SAFEMALLOC(len);
+            sprintf(nuovastr, "%llu", result);
+            if (strncmp(str + start, nuovastr, len - start) != 0) {
+                error ("Error: the key, if number, must be a 64 bit decimal");
+            }
+            free(nuovastr); 
+            return result;
+        }
+        // errore e uscita
+        error ("Error: the key, if number, must be a 64 bit decimal");
+    }
+    // Altrimenti e' una stringa con al max 8 caratteri
     // Controlla che la lunghezza della stringa sia valida (64 bit = 8 byte)
     if (len > 8) {
-        error ("Error: the key must not exceed 8 characters in lenght");
+        error ("Error: the key, if string, must not exceed 8 characters in lenght");
     }
     // Converte ogni carattere in un byte e lo posiziona correttamente
     for (size_t i = 0; i < len; ++i) {
