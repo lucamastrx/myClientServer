@@ -417,10 +417,10 @@ unsigned long long int convert_string_key(const char *str) {
     }
     // -----------------------------------------------------------------------------
     
-    // Altrimenti e' una stringa con al max 8 caratteri
+    // Altrimenti e' una stringa con al max 8 byte
     // Controlla che la lunghezza della stringa sia valida (64 bit = 8 byte)
     if (len > 8) {
-        error ("Error: the key, if string, must not exceed 8 characters in lenght");
+        error ("Error: the key, if string, must not exceed 64 bit");
     }
     // Converte ogni carattere in un byte e lo posiziona correttamente
     for (size_t i = 0; i < len; ++i) {
