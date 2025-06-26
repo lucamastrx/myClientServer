@@ -44,6 +44,8 @@ typedef struct {
 int parse_client_args(int argc, char *argv[], ClientParams *params);
 unsigned long long int convert_string_key(const char *str);
 
+int receive_ack(int sockfd, char *ack_out, size_t ack_size);
+
 void error(const char *msg)
 {
     perror(msg);
@@ -134,9 +136,9 @@ int main(int argc, char *argv[])
        If the host name is not found, it returns NULL.*/
     server = gethostbyname(params.ip);
 
-    if (server == NULL) {                       // If this structure is NULL, the system could not locate a host with this name
+    if (server == NULL) {                           // If this structure is NULL, the system could not locate a host with this name
         fprintf(stderr,"ERROR, no such host\n");
-        exit(0);
+        exit(1);
     }
 
     // Initialize the serv_addr structure to zero: bzero() sets the values in a buffer(uses the address) to zero, gived the size of the buffer.
@@ -176,39 +178,29 @@ int main(int argc, char *argv[])
         error("ERROR writing to socket");
     printf("File sent to server.\n");
     
-    char ack[19];
-    bzero(ack, 19);
-    n = read(sockfd,ack,18);                    // reads the reply from the socket, 
-    if (n < 0) 
-         error("ERROR reading from socket");
-    printf("Received acknowledgment from server: %s\n", ack);
-
     // sblocca 
     sigprocmask(SIG_UNBLOCK, &set, NULL);
 
-    close(sockfd);
-
-    return 0;
+    // riceve ack dal server
+    char ack[4];
+    n = receive_ack(sockfd, ack, sizeof(ack));
+    if (n < 0)  {
+        error("ERROR reading from socket"); 
+    } else {printf("Ack from server: %s\n", ack);}
     
-
-    /*
-    // The remaining code should be fairly clear.     
-    char buffer[256];
-    printf("Please enter the message: ");           // It prompts the user to enter a message,
-    bzero(buffer,256);
-    fgets(buffer,255,stdin);                        // uses fgets to read the message from stdin, 
-    n = write(sockfd,buffer,strlen(buffer));        // writes the message to the socket, 
-    if (n < 0) 
-         error("ERROR writing to socket");
-    bzero(buffer,256);
-    n = read(sockfd,buffer,255);                    // reads the reply from the socket, 
-    if (n < 0) 
-         error("ERROR reading from socket");
-    printf("%s\n",buffer);                          // and displays this reply on the screen (stout).
-    close(sockfd);
+    // Controlla se l'ack è corretto
+    if (strcmp(ack, "200") != 0) {
+        fprintf(stderr, "Error: server did not acknowledge the file transfer correctly.\n");
+        close(sockfd);
+        free(buffer);
+        exit(EXIT_FAILURE);
+    } else if (strcmp(ack, "200") == 0) {
+        printf("File transfer acknowledged successfully.\n");
+        close(sockfd);
+        free(buffer);
+        exit(EXIT_SUCCESS);
+    }
     return 0;
-    */
-
 }
 
 
@@ -427,4 +419,10 @@ unsigned long long int convert_string_key(const char *str) {
         result |= ((unsigned long long int)(unsigned char)str[i]) << (8 * (len -i - 1));
     }
     return result;
+}
+
+int receive_ack(int sockfd, char *ack_out, size_t ack_size) {
+    bzero(ack_out, ack_size);  // azzera il buffer
+    int n = read(sockfd, ack_out, ack_size - 1);  // leggiamo fino a ack_size-1 per riservare spazio per '\0'
+    return n;
 }

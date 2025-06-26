@@ -47,6 +47,9 @@ int parse_server_args(int argc, char *argv[], ServerParams *params);
 // Questo gestore viene chiamato quando un processo figlio termina. serve per evitare processi zombie.
 void sigchld_handler(int sig);
 
+// Funzione per inviare un acknowledgment al client
+int send_ack(int sockfd, char* msg);
+
 void error(const char *msg) {
     perror(msg);
     exit(1);
@@ -191,11 +194,16 @@ int main(int argc, char *argv[]) {
             printf("File decoded successfully.\n");
 
             // manda l'ack al client 
-            n = write(newsockfd,"I got your message",18);
-            if (n < 0) 
-                error("ERROR writing to socket");
-            printf("Acknowledgment sent to client.\n");
-            
+            n = send_ack(newsockfd, "200"); 
+            if (n < 0) {                                                                 // DOVREBBE ESSERE COSI per chiudere memoria
+                perror("ERROR sending acknowledgment to client");
+                close(newsockfd);
+                free(buffer);
+                exit(EXIT_FAILURE);
+            }
+
+            // The child process closes newsockfd, which is the file descriptor for the accepted connection. 
+            close(newsockfd);                          
 
             // scrive file output
             file_input = "test.txt";
@@ -403,3 +411,13 @@ void sigchld_handler(int sig) {
                getpid(), pid);
     }
 }                                            
+
+int send_ack(int sockfd, char* msg) {
+    if (strlen(msg) > 256) {
+        fprintf(stderr, "Message too long. Max length is 256 characters.\n");
+        return -1;
+    }
+    // Function to send acknowledgment
+    int n = write(sockfd, msg, strlen(msg));
+    return n;
+} 
