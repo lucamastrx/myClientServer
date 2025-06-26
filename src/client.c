@@ -362,7 +362,7 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
 
     // Verifica che il grado di parallelismo sia maggiore di 0
     if (params->p <= 0) {
-        error ("Error: parallelism must be greater than 0");
+        fprintf (stderr, "Error: parallelism must be greater than 0\n");
         return -1;
     }
 
