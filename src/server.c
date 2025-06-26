@@ -69,7 +69,7 @@ int main(int argc, char *argv[]) {
     ServerParams params = {0};
 
     if (parse_server_args(argc, argv, &params) != 0) {
-        return EXIT_FAILURE;                                             // cambiare con error(messaggio)
+        return EXIT_FAILURE;                                             
     }
 
     // Inizializza il semaforo per gestire il numero di connessioni concorrenti
@@ -87,7 +87,7 @@ int main(int argc, char *argv[]) {
     error("sem_init");                                                  // 1: significa che il semaforo è condiviso tra processi
     }
 
-    
+    // preparazione segnali che poi verranno bloccati
     sigset_t set;
     sigemptyset(&set);
     sigaddset(&set, SIGINT);
@@ -157,7 +157,9 @@ int main(int argc, char *argv[]) {
         printf("Connection accepted from client.\n");
 
         pid = fork();                                   // After a connection is established, call fork() to create a new process to handle the connection
-        printf("Forked process with PID: %d\n", pid);
+        if (pid != 0) {                                
+            printf("Forked process with PID: %d\n", pid);
+        }
 
         if (pid < 0)
             error("ERROR on fork");
@@ -309,7 +311,7 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
 
     // Variabili della presenza o meno dei parametri
     int p_provided = 0;          // Variabile che indica se esiste il parametro di parallelismo
-    int l_provided = 0;        // Variabile che indica se esiste il parametro della chiave
+    int l_provided = 0;          // Variabile che indica se esiste il parametro della chiave
     int port_provided = 0;       // Variabile che indica se esiste il parametro della porta
 
     // Inizializza i valori con le variabili d'ambiente, se presenti
@@ -364,7 +366,7 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
 
     // Verifica che la porta sia compresa tra 1 e 65535
     if (params->port < 1 || params->port > 65535) {
-        error("Error: port must be between 1 and 65535\n");
+        fprintf(stderr, "Error: port must be between 1 and 65535\n");
         return -1;
     }
 

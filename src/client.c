@@ -47,7 +47,7 @@ unsigned long long int convert_string_key(const char *str);
 void error(const char *msg)
 {
     perror(msg);
-    exit(0);
+    exit(1);
 }
 
 int main(int argc, char *argv[])
@@ -356,7 +356,7 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
 
     // Verifica che la porta sia compresa tra 1 e 65535
     if (params->port < 1 || params->port > 65535) {
-        error("Error: port must be between 1 and 65535");
+        fprintf(stderr, "Error: port must be between 1 and 65535\n");
         return -1;
     }
 
