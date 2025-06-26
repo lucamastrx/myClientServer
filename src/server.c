@@ -368,6 +368,12 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
         return -1;
     }
 
+    // Verifica che il grado di parallelismo sia maggiore di 0
+    if (params->p <= 0) {
+        error("Error: parallelism must be greater than 0");
+        return -1;
+    }
+
     return 0;
 }
 
