@@ -307,6 +307,11 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
 int parse_server_args(int argc, char *argv[], ServerParams *params) {
     int opt;
 
+    // Variabili della presenza o meno dei parametri
+    int p_provided = 0;          // Variabile che indica se esiste il parametro di parallelismo
+    int l_provided = 0;        // Variabile che indica se esiste il parametro della chiave
+    int port_provided = 0;       // Variabile che indica se esiste il parametro della porta
+
     // Inizializza i valori con le variabili d'ambiente, se presenti
     params->s = getenv("PREFIX_OUTPUT_FILE");
     
@@ -314,24 +319,36 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     char *env_l = getenv("L");
     char *env_port = getenv("PORT");
 
-    if (env_p) params->p = atoi(env_p);
-    if (env_l) params->l = atoi(env_l);
-    if (env_port) params->port = atoi(env_port);
+    if (env_p) {
+        params->p = atoi(env_p);
+        p_provided = 1;
+    }
+    if (env_l) {
+        params->l = atoi(env_l);
+        l_provided = 1;
+    }
+    if (env_port) {
+        params->port = atoi(env_port);
+        port_provided = 1;
+    }
 
     // getopt: -p parallelismo, -s prefisso_file, -l connessioni, -t porta
     while ((opt = getopt(argc, argv, "p:s:l:t:")) != -1) {
         switch (opt) {
             case 'p':
                 params->p = atoi(optarg);
+                p_provided = 1; // Indica che il parametro di parallelismo è stato fornito
                 break;
             case 's':
                 params->s = optarg;
                 break;
             case 'l':
                 params->l = atoi(optarg);
+                l_provided = 1; // Indica che il parametro di connessioni è stato fornito
                 break;
             case 't':
                 params->port = atoi(optarg);
+                port_provided = 1; // Indica che il parametro di porta è stato fornito
                 break;
             default:
                 fprintf(stderr, "Usage: %s -p parallelism, -s prefix_file, -l connections, -t port\n", argv[0]);
@@ -340,7 +357,7 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     }
 
     // Verifica che i parametri richiesti siano tutti presenti
-    if (params->p == 0 || !params->s || params->l == 0 || params->port == 0) {
+    if (!p_provided || !params->s || !l_provided || !port_provided) {
         fprintf(stderr, "Missing parameters. Provide via command-line or environment\nUsage: %s -p parallelism, -s prefix_file, -l connections, -t port\n", argv[0]);
         return -1;
     }

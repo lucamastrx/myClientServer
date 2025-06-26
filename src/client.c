@@ -294,6 +294,11 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
 int parse_client_args(int argc, char *argv[], ClientParams *params) {
     int opt;
 
+    // Variabili della presenza o meno dei parametri
+    int p_provided = 0;          // Variabile che indica se esiste il parametro di parallelismo
+    int key_provided = 0;        // Variabile che indica se esiste il parametro della chiave
+    int port_provided = 0;       // Variabile che indica se esiste il parametro della porta
+
     // Inizializza i valori con le variabili d'ambiente, se presenti
     params->input_file = getenv("INPUT_FILE");
     params->ip = getenv("SERVER_IP");
@@ -302,9 +307,19 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
     char *env_p = getenv("P");
     char *env_port = getenv("PORT");
 
-    if (env_key) params->key = convert_string_key(env_key); 
-    if (env_p) params->p = atoi(env_p);                     //atoi converte una stringa in un intero
-    if (env_port) params->port = atoi(env_port);
+    
+    if (env_key) {
+        params->key = convert_string_key(env_key); 
+        key_provided = 1;
+    }
+    if (env_p) {
+        params->p = atoi(env_p);                     //atoi converte una stringa in un intero
+        p_provided = 1;
+    }
+    if (env_port) {
+        params->port = atoi(env_port);
+        port_provided = 1;
+    }
 
     // getopt: -f file, -k key, -p parallelismo, -a address
     while ((opt = getopt(argc, argv, "f:k:p:a:t:")) != -1) {
@@ -314,15 +329,18 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
                 break;
             case 'k':
                 params->key = convert_string_key(optarg);
+                key_provided = 1;
                 break;
             case 'p':
                 params->p = atoi(optarg);
+                p_provided = 1;
                 break;
             case 'a':
                 params->ip = optarg;
                 break;
             case 't':
                 params->port = atoi(optarg);
+                port_provided = 1;
                 break;
             default:
                 fprintf(stderr, "Usage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
@@ -331,8 +349,8 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
     }
 
     // Verifica che i parametri richiesti siano tutti presenti
-    if (!params->input_file || !params->ip || params->key == 0 || params->p == 0 || params->port == 0) {
-        fprintf(stderr, "Missing parameters. Provide via command-line or environment\nUsage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
+    if (!params->input_file || !params->ip || !key_provided || !p_provided || !port_provided) {
+        fprintf(stderr, "Missing parameterss. Provide via command-line or environment\nUsage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
         return -1;
     }
 
@@ -366,7 +384,7 @@ unsigned long long int convert_string_key(const char *str) {
             number = 1;
             break;
         }
-        if (isdigit(str[1])){
+        if (isdigit(str[i])){
             start = i;
             break;
         }
@@ -382,23 +400,17 @@ unsigned long long int convert_string_key(const char *str) {
         }
     }
     
+    // DA COMMENTARE NEL CASO SI VOGLIANO CHIAVI SOLO STRINGHE ---------------------
     if (number == 0) {
         result = strtoull(str, NULL, 10);
-        if ((result > 0) && (result <= MAX64)) {
-            // si crea da result una stringa con sprintf che
-            // deve essere uguale a str+start 
-            // altrimenti errore e uscita
-            nuovastr = SAFEMALLOC(len);
-            sprintf(nuovastr, "%llu", result);
-            if (strncmp(str + start, nuovastr, len - start) != 0) {
-                error ("Error: the key, if number, must be a 64 bit decimal");
-            }
-            free(nuovastr); 
-            return result;
+        if (result <= MAX64) {
+            return result; 
         }
         // errore e uscita
         error ("Error: the key, if number, must be a 64 bit decimal");
     }
+    // -----------------------------------------------------------------------------
+    
     // Altrimenti e' una stringa con al max 8 caratteri
     // Controlla che la lunghezza della stringa sia valida (64 bit = 8 byte)
     if (len > 8) {
