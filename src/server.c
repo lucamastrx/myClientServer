@@ -109,7 +109,7 @@ int main(int argc, char *argv[]) {
     unsigned long long int key;
     void *buffer;
     char *s;
-    char *file_output, *file_input;
+    char *file_input;
     FILE* fptr;
 
     // Create a socket using the socket system call
@@ -222,12 +222,17 @@ int main(int argc, char *argv[]) {
                 fprintf(stderr, "Buffer troppo piccolo");
                 return 1;
             }
-            
-            file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
-            // file_output = s;
-            file_output[0] = 0;
-            strcat(file_output, s);
-            strcat(file_output, file_input);
+            size_t len = strlen(s) + strlen(str_pid) + strlen(file_input) + 3; // 2 underscore + '\0'
+
+            char file_output[256];
+
+            int written = snprintf(file_output, len, "%s_%s_%s", s, str_pid, file_input);
+
+            if (written < 0 || written >= len) {
+                fprintf(stderr, "Errore nella formattazione della stringa o buffer troppo piccolo.\n");
+                free(file_output);
+                return EXIT_FAILURE;
+            }
 
             // Controlla se il file esiste già, se sì genera un nuovo nome di file
             if (access(file_output, F_OK) == 0) { 
@@ -445,10 +450,6 @@ int send_ack(int sockfd, char* msg) {
 
 char* new_filename(const char *str_suffix, int n) {
     const char *dot = strrchr(str_suffix, '.'); // cerca l'ultima occorrenza di '.'
-    if (!dot || dot == str_suffix) {
-        // Nessun punto trovato o punto all'inizio: stringa non valida
-        return false;
-    }
 
     size_t base_len = dot - str_suffix;
     size_t suffix_len = strlen(dot + 1);
@@ -469,6 +470,6 @@ char* new_filename(const char *str_suffix, int n) {
     if (access(filename, F_OK) == 0) {
         return new_filename(str_suffix, n + 1);
     } else {
-        return strdup(filename); // Restituisce una copia dinamica del nome del file
+        return filename; // Restituisce una copia dinamica del nome del file
     }
 }
