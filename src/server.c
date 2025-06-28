@@ -207,6 +207,7 @@ int main(int argc, char *argv[]) {
 
             // scrive file output
             file_input = "test.txt";
+
             char str_pid[20];
             pid_t pid = getpid();
 
