@@ -207,6 +207,7 @@ int main(int argc, char *argv[]) {
 
             // scrive file output
             file_input = "test.txt";
+            int pid_figlio = getpid();
             file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
             // file_output = s;
             file_output[0] = 0;
