@@ -207,6 +207,19 @@ int main(int argc, char *argv[]) {
 
             // scrive file output
             file_input = "test.txt";
+            char str_pid[20];
+            pid_t pid = getpid();
+
+            int snp = snprintf(str_pid, sizeof(str_pid), "%d", pid);
+            if (snp<0) {
+                perror("snprintf ha fallito\n");
+                return 1;
+            }
+            if ((size_t)snp >= sizeof(str_pid)) {
+                fprintf(stderr, "Buffer troppo piccolo");
+                return 1;
+            }
+            
             file_output = SAFEMALLOC(strlen(s) + strlen(file_input) +1);
             // file_output = s;
             file_output[0] = 0;
