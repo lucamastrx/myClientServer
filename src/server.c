@@ -230,13 +230,26 @@ int main(int argc, char *argv[]) {
 
             if (written < 0 || written >= len) {
                 fprintf(stderr, "Errore nella formattazione della stringa o buffer troppo piccolo.\n");
-                free(file_output);
                 return EXIT_FAILURE;
             }
 
+
             // Controlla se il file esiste già, se sì genera un nuovo nome di file
             if (access(file_output, F_OK) == 0) { 
-                file_output = new_filename(file_output, 1); // genera un nuovo nome di file se esiste già 
+                char *temp = new_filename(file_output, 1);
+                if (!temp) {
+                    fprintf(stderr, "Errore nella generazione del nuovo nome\n");
+                    exit(EXIT_FAILURE);
+                }
+
+                if (strlen(file_output) >= sizeof(file_output)) {
+                    fprintf(stderr, "Errore: il nome del file è troppo lungo.\n");
+                    free(temp);
+                    return EXIT_FAILURE;
+                }
+
+                strcpy(file_output, temp); // Copia il nuovo nome di file
+                free(temp); // Libera la memoria allocata da new_filename 
             }
 
             fptr = fopen(file_output, "wb");
@@ -450,6 +463,10 @@ int send_ack(int sockfd, char* msg) {
 
 char* new_filename(const char *str_suffix, int n) {
     const char *dot = strrchr(str_suffix, '.'); // cerca l'ultima occorrenza di '.'
+    if (!dot) {
+        fprintf(stderr, "Errore: il file %s non ha un'estensione\n", str_suffix);
+        return NULL; // Gestione dell'errore se non c'è un suffisso
+    }
 
     size_t base_len = dot - str_suffix;
     size_t suffix_len = strlen(dot + 1);
@@ -470,6 +487,6 @@ char* new_filename(const char *str_suffix, int n) {
     if (access(filename, F_OK) == 0) {
         return new_filename(str_suffix, n + 1);
     } else {
-        return filename; // Restituisce una copia dinamica del nome del file
+        return strdup(filename); // Restituisce una copia dinamica del nome del file
     }
 }
