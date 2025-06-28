@@ -2,6 +2,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdbool.h>
 #include <sys/types.h> 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -42,6 +43,7 @@ typedef struct {
 } ServerParams;
 
 int parse_server_args(int argc, char *argv[], ServerParams *params);
+char* new_filename(const char *str_suffix, int n);
 
 // Handler per il segnale SIGCHLD
 // Questo gestore viene chiamato quando un processo figlio termina. serve per evitare processi zombie.
@@ -213,6 +215,11 @@ int main(int argc, char *argv[]) {
             file_output[0] = 0;
             strcat(file_output, s);
             strcat(file_output, file_input);
+
+            // Controlla se il file esiste già, se sì genera un nuovo nome di file
+            if (access(file_output, F_OK) == 0) { 
+                file_output = new_filename(file_output, 1); // genera un nuovo nome di file se esiste già 
+            }
 
             fptr = fopen(file_output, "wb");
             if (fptr == NULL) {
@@ -422,3 +429,33 @@ int send_ack(int sockfd, char* msg) {
     int n = write(sockfd, msg, strlen(msg));
     return n;
 } 
+
+char* new_filename(const char *str_suffix, int n) {
+    const char *dot = strrchr(str_suffix, '.'); // cerca l'ultima occorrenza di '.'
+    if (!dot || dot == str_suffix) {
+        // Nessun punto trovato o punto all'inizio: stringa non valida
+        return false;
+    }
+
+    size_t base_len = dot - str_suffix;
+    size_t suffix_len = strlen(dot + 1);
+
+    char base[256];
+    char suffix[64];
+    char filename[512];
+
+    strncpy(base, str_suffix, base_len);
+    base[base_len] = '\0'; // terminatore di stringa
+
+    strncpy(suffix, dot + 1, suffix_len);
+    suffix[suffix_len] = '\0';
+
+    // Crea il nome: base (n).suffix
+    snprintf(filename, sizeof(filename), "%s (%d).%s", base, n, suffix);
+
+    if (access(filename, F_OK) == 0) {
+        return new_filename(str_suffix, n + 1);
+    } else {
+        return strdup(filename); // Restituisce una copia dinamica del nome del file
+    }
+}
