@@ -18,6 +18,13 @@
 #define BLOCK 8
 #define CHINB 8
 #define MAX64 18446744073709551615UL
+#define RED     "\x1b[91m"
+#define GREEN   "\x1b[92m"
+#define YELLOW   "\x1b[93m"
+#define MAGENTA   "\x1b[95m"
+#define BLUE   "\x1b[94m"
+#define BOLD    "\x1b[1m"
+#define RESET   "\x1b[0m"
 
 typedef struct _th_args_s {
     int thread_num; 
@@ -52,6 +59,8 @@ int receive_ack(int sockfd, char *ack_out, size_t ack_size);
 void error(const char *msg)
 {
     perror(msg);
+    fprintf(stderr, ""RESET"\n");
+    
     exit(EXIT_FAILURE);
 }
 
@@ -82,14 +91,14 @@ int main(int argc, char *argv[])
     fptr = fopen(file_input, "rb");
     if (fptr == NULL) {
         free(buffer);
-        fprintf(stderr, "Errore nell'apertura del file: %s\n", file_input);
+        fprintf(stderr, BOLD RED "Error opening file: %s"RESET"\n", file_input);
         exit(EXIT_FAILURE);
     }
     int bytes_read = fread(buffer, 1, size, fptr);
     if (bytes_read != size) {
         free(buffer);
         fclose(fptr);
-        fprintf(stderr, "Errore nella lettura del file");
+        fprintf(stderr, BOLD RED"Error reading file" RESET"\n");
         exit(EXIT_FAILURE);
     }
     // padding
@@ -129,12 +138,12 @@ int main(int argc, char *argv[])
     
     // Create a socket using the socket system call
     sockfd = socket(AF_INET, SOCK_STREAM, 0);
-
+    
     if (sockfd < 0) {
         free(buffer);
-        error("ERROR opening socket");
+        error(BOLD RED"ERROR opening socket");
     }
-    printf("Socket created successfully.\n");
+    printf(GREEN "Socket created successfully."RESET"\n");
 
     /*The variable argv[1] contains the name of a host on the Internet, es cs.sapienza.edu 
        The function: struct hostent *gethostbyname(char *name)
@@ -146,7 +155,7 @@ int main(int argc, char *argv[])
     if (server == NULL) {                           // If this structure is NULL, the system could not locate a host with this name
         free(buffer);
         close(sockfd);
-        fprintf(stderr,"ERROR, no such host\n");
+        fprintf(stderr,BOLD RED"ERROR, no such host"RESET"\n");
         exit(EXIT_FAILURE);
     }
 
@@ -163,9 +172,9 @@ int main(int argc, char *argv[])
     if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0) {      // NOTE: The connect() function is a blocking call, meaning it will wait until the connection is established or an error occurs.
         free(buffer);
         close(sockfd);
-        error("ERROR connecting to server");
+        error(BOLD RED"ERROR connecting to server");
     }
-    printf("Connected to server at %s:%d successfully.\n", params.ip, portno);
+    printf("Connected to server at "MAGENTA"%s:%d"RESET" successfully.\n", params.ip, portno);
 
     sigprocmask(SIG_BLOCK, &set, NULL); // blocca i segnali in set
 
@@ -173,10 +182,10 @@ int main(int argc, char *argv[])
     if (encdec(size, b, key, p, buffer) != 0) {
         close(sockfd);
         free(buffer);
-        fprintf(stderr, "ERROR encoding/decoding file\n");
+        fprintf(stderr, BOLD RED"ERROR encoding/decoding file"RESET"\n");
         exit(EXIT_FAILURE);
     }
-    printf("File encoded successfully.\n");
+    printf(GREEN"File encoded successfully."RESET"\n");
 
     uint64_t L = (uint64_t)size;
     uint64_t K = (uint64_t)key;
@@ -190,14 +199,14 @@ int main(int argc, char *argv[])
     if (n < 0) {
         free(buffer);
         close(sockfd);
-        error("ERROR sending header to socket");
+        error(BOLD RED"ERROR sending header to socket");
     }
-    printf("Header sent to server: size=%zu, key=%lu\n", L, K);
+    printf("Header sent to server: size="MAGENTA"%zu"RESET", key="MAGENTA"%lu"RESET"\n", L, K);
 
     // Ottiene il nome del file senza path
     const char* file_input_no_path = get_filename(file_input); // ottiene il nome del file senza path
     if (file_input_no_path == NULL) {
-        fprintf(stderr, "Error: could not extract filename from path.\n");
+        fprintf(stderr, BOLD RED"Error: could not extract filename from path."RESET"\n");
         close(sockfd);
         free(buffer);
         exit(EXIT_FAILURE);
@@ -208,18 +217,18 @@ int main(int argc, char *argv[])
     if (n < 0) {
         free(buffer);
         close(sockfd);
-        error("ERROR sending file name to socket");
+        error(BOLD RED"ERROR sending file name to socket");
     }
-    printf("File name sent to server: %s\n", file_input_no_path);
+    printf("File name sent to server: "MAGENTA"%s"RESET"\n", file_input_no_path);
 
     // Manda il file al server
     n = write(sockfd, buffer, b * BLOCK);         
     if (n < 0) {
         free(buffer);
         close(sockfd);
-        error("ERROR writing to socket");
+        error(BOLD RED"ERROR writing to socket");
     }
-    printf("File sent to server.\n");
+    printf(GREEN"File sent to server."RESET"\n");
     free(buffer); // Libera il buffer dopo l'invio
     // sblocca 
     sigprocmask(SIG_UNBLOCK, &set, NULL);
@@ -229,14 +238,15 @@ int main(int argc, char *argv[])
     n = receive_ack(sockfd, ack, sizeof(ack));
     if (n < 0)  {
         close(sockfd);
-        perror("ERROR reading from socket"); 
+        perror(BOLD RED"ERROR reading from socket"); 
+        fprintf(stderr, ""RESET"\n");
         exit(EXIT_FAILURE);
-    } else {printf("Ack from server: %s\n", ack);}
+    } else {printf("Ack from server: "BOLD YELLOW"%s"RESET"\n", ack);}
     close(sockfd);
     
     // Controlla se l'ack è corretto
     if (strcmp(ack, "200") != 0) {
-        fprintf(stderr, "Error: server did not acknowledge the file transfer correctly.\n");
+        fprintf(stderr, BOLD RED"Error: server did not acknowledge the file transfer correctly."RESET"\n");
         exit(EXIT_FAILURE);
     } else if (strcmp(ack, "200") == 0) {
         printf("File transfer acknowledged successfully.\n");
@@ -250,7 +260,7 @@ static void* safe_malloc(size_t n, unsigned long line) {
     void* m = malloc(n);
     if (!m)
     {
-        fprintf(stderr, "[%s:%lu]Out of memory(%lu bytes)\n",
+        fprintf(stderr, BOLD RED"[%s:%lu]Out of memory(%lu bytes)"RESET"\n",
                 __FILE__, line, (unsigned long)n);
         exit(EXIT_FAILURE);
     }
@@ -302,7 +312,7 @@ int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer)
         th_args[i].p = p;
         th_retval[i] = pthread_create( &threads[i], NULL, thread_xor_blocks, (void*) &th_args[i]);
         if (th_retval[i] != 0) {
-            fprintf(stderr, "Errore nella creazione del thread %d: %s\n", i, strerror(th_retval[i]));
+            fprintf(stderr, BOLD RED"Error creating thread %d: %s"RESET"\n", i, strerror(th_retval[i]));
             free(threads);
             free(th_retval);
             free(th_args);
@@ -312,7 +322,7 @@ int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer)
     for (int i = 0; i < p; i++) {
         int ret = pthread_join(threads[i], NULL);
         if (ret != 0) {
-            fprintf(stderr, "Errore in pthread_join per il thread %d: %s\n", i, strerror(ret));
+            fprintf(stderr, BOLD RED"Error in pthread_join for thread %d: %s"RESET"\n", i, strerror(ret));
             free(threads);
             free(th_retval);
             free(th_args);
@@ -380,26 +390,26 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
                 port_provided = 1;
                 break;
             default:
-                fprintf(stderr, "Usage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
+                fprintf(stderr, BOLD RED"Usage: %s -f input_file -k key -p parallelism -a ip_address -t port"RESET"\n", argv[0]);
                 return -1;
         }
     }
 
     // Verifica che i parametri richiesti siano tutti presenti
     if (!params->input_file || !params->ip || !key_provided || !p_provided || !port_provided) {
-        fprintf(stderr, "Missing parameterss. Provide via command-line or environment\nUsage: %s -f input_file -k key -p parallelism -a ip_address -t port\n", argv[0]);
+        fprintf(stderr, BOLD RED"Missing parameterss. Provide via command-line or environment\nUsage: %s -f input_file -k key -p parallelism -a ip_address -t port"RESET"\n", argv[0]);
         return -1;
     }
 
     // Verifica che la porta sia compresa tra 1 e 65535
     if (params->port < 1 || params->port > 65535) {
-        fprintf(stderr, "Error: port must be between 1 and 65535\n");
+        fprintf(stderr, BOLD RED"Error: port must be between 1 and 65535"RESET"\n");
         return -1;
     }
 
     // Verifica che il grado di parallelismo sia maggiore di 0
     if (params->p <= 0) {
-        fprintf (stderr, "Error: parallelism must be greater than 0\n");
+        fprintf (stderr, BOLD RED"Error: parallelism must be greater than 0"RESET"\n");
         return -1;
     }
 
@@ -450,7 +460,7 @@ unsigned long long int convert_string_key(const char *str) {
             return result; 
         }
         // errore e uscita
-        fprintf(stderr, "Error: the key, if number, must be a 64 bit decimal");
+        fprintf(stderr,BOLD RED "Error: the key, if number, must be a 64 bit decimal"RESET"\n");
         exit(EXIT_FAILURE);
     }
     // -----------------------------------------------------------------------------
@@ -458,7 +468,7 @@ unsigned long long int convert_string_key(const char *str) {
     // Altrimenti e' una stringa con al max 8 byte
     // Controlla che la lunghezza della stringa sia valida (64 bit = 8 byte)
     if (len > 8) {
-        fprintf(stderr, "Error: the key, if string, must not exceed 64 bit");
+        fprintf(stderr, BOLD RED "Error: the key, if string, must not exceed 64 bit"RESET"\n");
         exit(EXIT_FAILURE);
     }
     // Converte ogni carattere in un byte e lo posiziona correttamente

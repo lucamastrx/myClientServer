@@ -20,6 +20,13 @@
 
 #define BLOCK 8
 #define CHINB 8
+#define RED     "\x1b[31m"
+#define GREEN   "\x1b[92m"
+#define YELLOW   "\x1b[93m"
+#define MAGENTA   "\x1b[95m"
+#define BLUE   "\x1b[94m"
+#define BOLD    "\x1b[1m"
+#define RESET   "\x1b[0m"
 
 typedef struct _th_args_s {
     int thread_num; 
@@ -117,7 +124,7 @@ int main(int argc, char *argv[]) {
         munmap(sem, sizeof(sem_t));     // dealloca la memoria condivisa anonima
         error("ERROR opening socket");
     }
-    printf("Socket created successfully.\n");
+    printf(GREEN "Socket created successfully.\n" RESET);
     // Set the socket options to allow reuse of the address
     // This is useful if the server is restarted quickly after a crash or shutdown, allowing it
     int opt = 1;
@@ -147,7 +154,7 @@ int main(int argc, char *argv[]) {
 
     // The listen() system call marks the socket as a passive socket, which means it will be used to accept incoming connections. The second argument specifies the maximum number of pending connections that can be queued up before the server starts rejecting new connections.
     listen(sockfd,10);                                  // Prepara il socket a ricevere connessioni in entrata, mettendolo in modalità "ascolto". Fino a quel momento, il socket è solo definito ma non in ascolto.
-    printf("Server is listening on port %d.\n", portno);
+    printf("Server is listening on port " MAGENTA "%d" RESET ".\n", portno);
 
     clilen = sizeof(cli_addr);
 
@@ -164,11 +171,11 @@ int main(int argc, char *argv[]) {
             perror("ERROR on accept");
             continue;                                   // Continua il ciclo per accettare nuove connessioni          
         }                                
-        printf("\nConnection accepted from client.\n");
+        printf("\n" GREEN "Connection accepted " RESET "from client.\n");
 
         pid = fork();                                   // After a connection is established, call fork() to create a new process to handle the connection
         if (pid != 0) {                                
-            printf("Forked process with PID: %d\n", pid);
+            printf("Forked process with PID: "BLUE"%d"RESET"\n", pid);
         }
 
         if (pid < 0) {
@@ -187,7 +194,7 @@ int main(int argc, char *argv[]) {
                 close(newsockfd);
                 error("ERROR receiving header from socket");
             }
-            printf("Received header\nReceived key: %llu\n", (unsigned long long) header[1]);
+            printf("Received header\nReceived key: " MAGENTA "%llu" RESET "\n", (unsigned long long) header[1]);
             size = (size_t)header[0];
             key = (unsigned long long) header[1];
 
@@ -197,7 +204,7 @@ int main(int argc, char *argv[]) {
                 close(newsockfd);
                 error("ERROR receiving file name from socket");
             }
-            printf("Received file name from client: %s\n", file_name_from_client);
+            printf("Received file name from client: " MAGENTA "%s" RESET "\n", file_name_from_client);
 
             b = (long) ceil((double) 1.0 * size / BLOCK);
             buffer = SAFEMALLOC((b * BLOCK));
@@ -209,7 +216,7 @@ int main(int argc, char *argv[]) {
                 free(buffer);
                 error("ERROR receiving file from socket");
             }
-            printf("Received file of size: %zu bytes\n", size);
+            printf("Received file of size: " MAGENTA "%zu bytes" RESET "\n", size);
 
             // blocca i segnali in set
             sigprocmask(SIG_BLOCK, &set, NULL);
@@ -219,7 +226,7 @@ int main(int argc, char *argv[]) {
                 fprintf(stderr, "ERROR encoding/decoding file");
                 exit(EXIT_FAILURE);
             }
-            printf("File decoded successfully.\n");
+            printf(GREEN "File decoded successfully." RESET "\n");
 
             // manda l'ack al client 
             n = send_ack(newsockfd, "200"); 
@@ -296,7 +303,7 @@ int main(int argc, char *argv[]) {
             sigprocmask(SIG_BLOCK, &set, NULL);
     
             free(buffer);
-            printf("Processo figlio (PID %d) eseguito.\n", getpid());
+            printf("Child process "BLUE"(PID %d) "RESET"executed and terminated successfully by parent "BLUE"(PID %d)"RESET".\n", getpid(), getppid());
             exit(EXIT_SUCCESS);                // When the two processes have completed their conversation this process simply exits.
         }
         else close(newsockfd);      // The parent process closes newsockfd and continue to listen for new connections
@@ -477,8 +484,6 @@ void sigchld_handler(int sig) {
                                                         // waitpid -1 "aspetta qualunque figlio"
                                                         // while è necessario perché potrebbero morire più figli insieme.
         sem_post(sem);  // libera un posto nel semaforo. indica che una nuova connessione può essere accettata.                                         
-        printf("Il processo padre (PID %d) ha gestito correttamente la chiusura del processo figlio (PID %d)\n",
-               getpid(), pid);
     }
 }                                            
 
