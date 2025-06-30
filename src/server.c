@@ -109,7 +109,7 @@ int main(int argc, char *argv[]) {
     unsigned long long int key;
     void *buffer;
     char *s;
-    char file_name_from_client[256];
+    char file_name_from_client[256] = {0}; 
     FILE* fptr;
 
     // Create a socket using the socket system call
@@ -183,7 +183,7 @@ int main(int argc, char *argv[]) {
             key = (unsigned long long) header[1];
 
             // read the file name from the socket
-            n = read(newsockfd, file_name_from_client, 256);
+            n = read(newsockfd, file_name_from_client, 255);
             if (n < 0) 
                 error("ERROR receiving file name from socket");
             printf("Received file name from client: %s\n", file_name_from_client);
@@ -229,7 +229,7 @@ int main(int argc, char *argv[]) {
             }
             size_t len = strlen(s) + strlen(str_pid) + strlen(file_name_from_client) + 3; // 2 underscore + '\0'
 
-            char file_output[256];
+            char file_output[len];
 
             int written = snprintf(file_output, len, "%s_%s_%s", s, str_pid, file_name_from_client);
 
