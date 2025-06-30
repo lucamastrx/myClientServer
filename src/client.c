@@ -305,10 +305,18 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
         key_provided = 1;
     }
     if (env_p) {
+        if (!is_positive_integer(env_p)) {
+            fprintf(stderr, BOLD RED"Error: the parallelism parameter (P) must be a positive integer"RESET"\n");
+            return -1;
+        }
         params->p = atoi(env_p);                     //atoi converte una stringa in un intero
         p_provided = 1;
     }
     if (env_port) {
+        if (!is_positive_integer(env_port)) {
+            fprintf(stderr, BOLD RED"Error: the port parameter (PORT) must be a positive integer"RESET"\n");
+            return -1;
+        }
         params->port = atoi(env_port);
         port_provided = 1;
     }
@@ -324,6 +332,10 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
                 key_provided = 1;
                 break;
             case 'p':
+                if (!is_positive_integer(optarg)) {
+                    fprintf(stderr, BOLD RED"Error: the parallelism parameter (P) must be a positive integer"RESET"\n");
+                    return -1;
+                }
                 params->p = atoi(optarg);
                 p_provided = 1;
                 break;
@@ -331,6 +343,10 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
                 params->ip = optarg;
                 break;
             case 't':
+                if (!is_positive_integer(optarg)) {
+                    fprintf(stderr, BOLD RED"Error: the port parameter (PORT) must be a positive integer"RESET"\n");
+                    return -1;
+                }
                 params->port = atoi(optarg);
                 port_provided = 1;
                 break;
@@ -360,6 +376,25 @@ int parse_client_args(int argc, char *argv[], ClientParams *params) {
 
     return 0;
 }
+
+// Funzione per verificare se una stringa rappresenta un intero positivo
+bool is_positive_integer(const char *str) {
+    // Controlla se la stringa è vuota
+    if (str == NULL || *str == '\0') {
+        return false;
+    }
+    // Controlla se tutti i caratteri sono cifre
+    for (int i = 0; str[i] != '\0'; i++) {
+        if (!isdigit(str[i])) {
+            return false;
+        }
+        return true;
+    }
+
+    // Converte la stringa in un intero e verifica che sia positivo
+    long value = strtol(str, NULL, 10);
+    return (value > 0);
+}       
 
 // Converte una stringa in un intero lungo senza segno (unsigned long long int)
 unsigned long long int convert_string_key(const char *str) {

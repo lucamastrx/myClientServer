@@ -18,6 +18,7 @@
 #include <ctype.h>
 #include <bits/sigaction.h>
 #include <errno.h>
+#include <stdbool.h>
 
 #define BLOCK 8
 #define CHINB 8
@@ -173,6 +174,8 @@ const char* get_filename(const char *path);
  * @return 0 on success, -1 on error (invalid input or missing required arguments).
  */
 int parse_client_args(int argc, char *argv[], ClientParams *params);
+
+bool is_positive_integer(const char *str);
 
 /**
  * @brief Converts a string into a 64-bit unsigned integer key.

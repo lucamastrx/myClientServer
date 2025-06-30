@@ -20,6 +20,7 @@
 #include <asm-generic/signal-defs.h>        // non so se serve per SA_RESTART
 #include <semaphore.h>
 #include <sys/mman.h>
+#include <ctype.h>
 
 #define BLOCK 8
 #define CHINB 8
@@ -145,6 +146,8 @@ void *thread_xor_blocks(void *ptr);
  * @return 0 on success, -1 if required arguments are missing or invalid.
  */
 int parse_server_args(int argc, char *argv[], ServerParams *params);
+
+bool is_positive_integer(const char *str);
 
 /**
  * @brief Generates a unique filename by appending a numerical suffix.

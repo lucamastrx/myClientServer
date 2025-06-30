@@ -350,14 +350,26 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     char *env_port = getenv("PORT");
 
     if (env_p) {
+        if (!is_positive_integer(env_p)) { 
+            fprintf(stderr, BOLD RED"Error: the parallelism parameter (P) must be a positive integer"RESET"\n");
+            return -1;
+        }
         params->p = atoi(env_p);
         p_provided = 1;
     }
     if (env_l) {
+        if (!is_positive_integer(env_l)) { 
+            fprintf(stderr, BOLD RED"Error: the connections parameter (L) must be a positive integer"RESET"\n");
+            return -1;
+        }
         params->l = atoi(env_l);
         l_provided = 1;
     }
     if (env_port) {
+        if (!is_positive_integer(env_port)) { 
+            fprintf(stderr, BOLD RED"Error: the port parameter (PORT) must be a positive integer"RESET"\n");
+            return -1;
+        }
         params->port = atoi(env_port);
         port_provided = 1;
     }
@@ -366,6 +378,10 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
     while ((opt = getopt(argc, argv, "p:s:l:t:")) != -1) {
         switch (opt) {
             case 'p':
+                if (!is_positive_integer(optarg)) { 
+                    fprintf(stderr, BOLD RED"Error: the parallelism parameter (P) must be a positive integer"RESET"\n");
+                    return -1;
+                }
                 params->p = atoi(optarg);
                 p_provided = 1; // Indica che il parametro di parallelismo è stato fornito
                 break;
@@ -373,10 +389,18 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
                 params->s = optarg;
                 break;
             case 'l':
+                if (!is_positive_integer(optarg)) {
+                    fprintf(stderr, BOLD RED"Error: the connections parameter (L) must be a positive integer"RESET"\n");
+                    return -1;
+                }
                 params->l = atoi(optarg);
                 l_provided = 1; // Indica che il parametro di connessioni è stato fornito
                 break;
             case 't':
+                if (!is_positive_integer(optarg)) {
+                    fprintf(stderr, BOLD RED"Error: the port parameter (PORT) must be a positive integer"RESET"\n");
+                    return -1;
+                }
                 params->port = atoi(optarg);
                 port_provided = 1; // Indica che il parametro di porta è stato fornito
                 break;
@@ -406,6 +430,25 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
 
     return 0;
 }
+
+// Funzione per verificare se una stringa rappresenta un intero positivo
+bool is_positive_integer(const char *str) {
+    // Controlla se la stringa è vuota
+    if (str == NULL || *str == '\0') {
+        return false;
+    }
+    // Controlla se tutti i caratteri sono cifre
+    for (int i = 0; str[i] != '\0'; i++) {
+        if (!isdigit(str[i])) {
+            return false;
+        }
+        return true;
+    }
+
+    // Converte la stringa in un intero e verifica che sia positivo
+    long value = strtol(str, NULL, 10);
+    return (value > 0);
+} 
 
 static void* safe_malloc(size_t n, unsigned long line) {
     void* m = malloc(n);
