@@ -14,6 +14,7 @@
 #include <spawn.h>
 #include <ctype.h>
 #include <bits/sigaction.h>
+#include <errno.h>
 
 #define BLOCK 8
 #define CHINB 8
@@ -455,13 +456,12 @@ unsigned long long int convert_string_key(const char *str) {
     
     // DA COMMENTARE NEL CASO SI VOGLIANO CHIAVI SOLO STRINGHE ---------------------
     if (number == 0) {
+        errno = 0;
         result = strtoull(str, NULL, 10);
-        if (result <= MAX64) {
-            return result; 
+        if (errno != 0) {
+            error(BOLD RED "Error: the key, if number, must be a 64 bit decimal"); 
         }
-        // errore e uscita
-        fprintf(stderr,BOLD RED "Error: the key, if number, must be a 64 bit decimal"RESET"\n");
-        exit(EXIT_FAILURE);
+        return result;
     }
     // -----------------------------------------------------------------------------
     
