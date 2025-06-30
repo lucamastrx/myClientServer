@@ -233,6 +233,9 @@ int main(int argc, char *argv[]) {
 
             int written = snprintf(file_output, len, "%s_%s_%s", s, str_pid, file_name_from_client);
 
+            // Linea di test per il caso in cui i processi abbiamo lo stesso PID. In questo caso il nome degli output sarà uguale e verrà gestito
+            // int written = snprintf(file_output, len, "%s_pid_%s", s, file_input);
+
             if (written < 0 || written >= len) {
                 fprintf(stderr, "Errore nella formattazione della stringa o buffer troppo piccolo.\n");
                 return EXIT_FAILURE;
@@ -242,11 +245,7 @@ int main(int argc, char *argv[]) {
             // Controlla se il file esiste già, se sì genera un nuovo nome di file
             if (access(file_output, F_OK) == 0) { 
                 char *temp = new_filename(file_output, 1);
-                if (!temp) {
-                    fprintf(stderr, "Errore nella generazione del nuovo nome\n");
-                    exit(EXIT_FAILURE);
-                }
-
+                
                 if (strlen(file_output) >= sizeof(file_output)) {
                     fprintf(stderr, "Errore: il nome del file è troppo lungo.\n");
                     free(temp);
@@ -468,26 +467,27 @@ int send_ack(int sockfd, char* msg) {
 
 char* new_filename(const char *str_suffix, int n) {
     const char *dot = strrchr(str_suffix, '.'); // cerca l'ultima occorrenza di '.'
-    if (!dot) {
-        fprintf(stderr, "Errore: il file %s non ha un'estensione\n", str_suffix);
-        return NULL; // Gestione dell'errore se non c'è un suffisso
-    }
-
-    size_t base_len = dot - str_suffix;
-    size_t suffix_len = strlen(dot + 1);
 
     char base[256];
     char suffix[64];
     char filename[512];
 
-    strncpy(base, str_suffix, base_len);
-    base[base_len] = '\0'; // terminatore di stringa
+    if (dot) {
+        // caso base: il file ha un'estensione
+        size_t base_len = dot - str_suffix;
+        strncpy(base, str_suffix, base_len);
+        base[base_len] = '\0'; // terminatore di stringa
 
-    strncpy(suffix, dot + 1, suffix_len);
-    suffix[suffix_len] = '\0';
+        size_t suffix_len = strlen(dot + 1);
+        strncpy(suffix, dot + 1, suffix_len);
+        suffix[suffix_len] = '\0';
 
-    // Crea il nome: base (n).suffix
-    snprintf(filename, sizeof(filename), "%s (%d).%s", base, n, suffix);
+        // Crea il nome: base (n).suffix
+        snprintf(filename, sizeof(filename), "%s (%d).%s", base, n, suffix);
+    } else {
+        // caso senza estensione
+        snprintf(filename, sizeof(filename), "%s (%d)", str_suffix, n);
+    }
 
     if (access(filename, F_OK) == 0) {
         return new_filename(str_suffix, n + 1);
