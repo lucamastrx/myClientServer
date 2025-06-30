@@ -27,11 +27,6 @@ typedef struct _th_args_s {
     int p;
 } th_args_s;
 
-static void* safe_malloc(size_t n, unsigned long line);
-#define SAFEMALLOC(n) safe_malloc(n, __LINE__)
-
-void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
-
 // Parametri per il client
 typedef struct {
     char *input_file;           // Nome del file da cifrare
@@ -41,7 +36,15 @@ typedef struct {
     int port;                   // Porta su cui è in ascolto il server
 } ClientParams;
 
+static void* safe_malloc(size_t n, unsigned long line);
+#define SAFEMALLOC(n) safe_malloc(n, __LINE__)
+
+void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
+
+const char* get_filename(const char *path);
+
 int parse_client_args(int argc, char *argv[], ClientParams *params);
+
 unsigned long long int convert_string_key(const char *str);
 
 int receive_ack(int sockfd, char *ack_out, size_t ack_size);
@@ -168,12 +171,29 @@ int main(int argc, char *argv[])
 
     // sleep(30);  // Attende 30 secondi // RIGA PER TESTARE LE CONNESSIONI CONCORRENTI NEL SERVER (non toccare)
 
-    n = write(sockfd, header, sizeof(header));      // manda header al server
+    // Manda header al server
+    n = write(sockfd, header, sizeof(header));      
     if (n < 0) 
         error("ERROR sending header to socket");
     printf("Header sent to server: size=%zu, key=%lu\n", L, K);
 
-    n = write(sockfd, buffer, b * BLOCK);        // writes the message to the socket, 
+    // Ottiene il nome del file senza path
+    const char* file_input_no_path = get_filename(file_input); // ottiene il nome del file senza path
+    if (file_input_no_path == NULL) {
+        fprintf(stderr, "Error: could not extract filename from path.\n");
+        close(sockfd);
+        free(buffer);
+        exit(EXIT_FAILURE);
+    }
+
+    // Manda il nome del file al server
+    n = write(sockfd, file_input_no_path, strlen(file_input_no_path)); 
+    if (n < 0) 
+        error("ERROR sending file name to socket");
+    printf("File name sent to server: %s\n", file_input_no_path);
+
+    // Manda il file al server
+    n = write(sockfd, buffer, b * BLOCK);         
     if (n < 0) 
         error("ERROR writing to socket");
     printf("File sent to server.\n");
@@ -241,7 +261,6 @@ void *thread_xor_blocks(void *ptr) {
     }
 }
 
-
 // encode decode con XOR dal buffer
 void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
     pthread_t *threads;
@@ -279,7 +298,6 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
     free(threads);
     free(th_retval);
     free(th_args);
-    
 }
 
 // Funzione di parsing dei parametri Client
@@ -425,4 +443,13 @@ int receive_ack(int sockfd, char *ack_out, size_t ack_size) {
     bzero(ack_out, ack_size);  // azzera il buffer
     int n = read(sockfd, ack_out, ack_size - 1);  // leggiamo fino a ack_size-1 per riservare spazio per '\0'
     return n;
+}
+
+const char* get_filename(const char *path) {
+    const char *slash = strrchr(path, '/'); // Cerca l'ultima slash
+    if (slash) {
+        return slash + 1; // Restituisce il carattere dopo l'ultima slash
+    } else {
+        return path; // Nessuna slash trovata, l'intera stringa è il nome
+    }
 }

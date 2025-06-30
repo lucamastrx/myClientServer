@@ -89,7 +89,7 @@ int main(int argc, char *argv[]) {
     sem_init(sem, 1, max_connections);                                   
                                                                          
     if (sem_init(sem, 1, max_connections) == -1) {                       // inizializza con max_connections disponibili
-    error("sem_init");                                                  // 1: significa che il semaforo è condiviso tra processi
+    error("sem_init");                                                   // 1: significa che il semaforo è condiviso tra processi
     }
 
     // preparazione segnali che poi verranno bloccati
@@ -109,7 +109,7 @@ int main(int argc, char *argv[]) {
     unsigned long long int key;
     void *buffer;
     char *s;
-    char *file_input;
+    char file_name_from_client[256];
     FILE* fptr;
 
     // Create a socket using the socket system call
@@ -159,7 +159,7 @@ int main(int argc, char *argv[]) {
             perror("ERROR on accept");
             continue;                                   // Continua il ciclo per accettare nuove connessioni          
         }                                 
-        printf("Connection accepted from client.\n");
+        printf("\nConnection accepted from client.\n");
 
         pid = fork();                                   // After a connection is established, call fork() to create a new process to handle the connection
         if (pid != 0) {                                
@@ -174,7 +174,7 @@ int main(int argc, char *argv[]) {
 
             uint64_t header[2];
 
-            // passing the new socket file descriptor
+            // read the header from the socket using the new socket file descriptor
             n = read(newsockfd, header, 16);
             if (n < 0) 
                 error("ERROR receiving header from socket");
@@ -182,9 +182,16 @@ int main(int argc, char *argv[]) {
             size = (size_t)header[0];
             key = (unsigned long long) header[1];
 
+            // read the file name from the socket
+            n = read(newsockfd, file_name_from_client, 256);
+            if (n < 0) 
+                error("ERROR receiving file name from socket");
+            printf("Received file name from client: %s\n", file_name_from_client);
+
             b = (long) ceil((double) 1.0 * size / BLOCK);
             buffer = SAFEMALLOC((b * BLOCK));
 
+            // Read the file from the socket
             n = read(newsockfd, buffer, (b*BLOCK));
             if (n < 0) 
                 error("ERROR receiving file from socket");
@@ -207,8 +214,6 @@ int main(int argc, char *argv[]) {
             // The child process closes newsockfd, which is the file descriptor for the accepted connection. 
             close(newsockfd);                          
 
-            // scrive file output
-            file_input = "test.txt";
 
             char str_pid[20];
             pid_t pid = getpid();
@@ -222,11 +227,11 @@ int main(int argc, char *argv[]) {
                 fprintf(stderr, "Buffer troppo piccolo");
                 return 1;
             }
-            size_t len = strlen(s) + strlen(str_pid) + strlen(file_input) + 3; // 2 underscore + '\0'
+            size_t len = strlen(s) + strlen(str_pid) + strlen(file_name_from_client) + 3; // 2 underscore + '\0'
 
             char file_output[256];
 
-            int written = snprintf(file_output, len, "%s_%s_%s", s, str_pid, file_input);
+            int written = snprintf(file_output, len, "%s_%s_%s", s, str_pid, file_name_from_client);
 
             if (written < 0 || written >= len) {
                 fprintf(stderr, "Errore nella formattazione della stringa o buffer troppo piccolo.\n");
