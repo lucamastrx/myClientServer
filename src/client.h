@@ -17,6 +17,7 @@
 #include <spawn.h>
 #include <ctype.h>
 #include <bits/sigaction.h>
+#include <errno.h>
 
 #define BLOCK 8
 #define CHINB 8
