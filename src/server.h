@@ -147,6 +147,18 @@ void *thread_xor_blocks(void *ptr);
  */
 int parse_server_args(int argc, char *argv[], ServerParams *params);
 
+/**
+ * @brief Checks if a string represents a valid positive integer.
+ *
+ * This function verifies that the provided string is not NULL or empty,
+ * and that all of its characters are decimal digits (0–9). It is typically
+ * used to validate numeric input provided through command-line arguments
+ * or environment variables, such as for parameters like port, parallelism,
+ * or connection limits.
+ *
+ * @param str Pointer to the string to be checked.
+ * @return true if the string is a valid positive integer, false otherwise.
+ */
 bool is_positive_integer(const char *str);
 
 /**

@@ -175,6 +175,18 @@ const char* get_filename(const char *path);
  */
 int parse_client_args(int argc, char *argv[], ClientParams *params);
 
+/**
+ * @brief Checks if a string represents a valid positive integer.
+ *
+ * This function verifies that the input string is not NULL or empty,
+ * and that it contains only decimal digit characters (0-9).
+ * It is used to validate numeric input provided via command-line
+ * arguments or environment variables, such as the `-p` (parallelism)
+ * and `-t` (port) parameters.
+ *
+ * @param str Pointer to the string to be validated.
+ * @return true if the string is a valid positive integer, false otherwise.
+ */
 bool is_positive_integer(const char *str);
 
 /**
