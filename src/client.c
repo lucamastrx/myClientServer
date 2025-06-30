@@ -187,7 +187,7 @@ int main(int argc, char *argv[])
     }
 
     // Manda il nome del file al server
-    n = write(sockfd, file_input_no_path, strlen(file_input_no_path)); 
+    n = write(sockfd, file_input_no_path, 255); 
     if (n < 0) 
         error("ERROR sending file name to socket");
     printf("File name sent to server: %s\n", file_input_no_path);
