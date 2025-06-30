@@ -3,6 +3,7 @@
 
 void error(const char *msg) {
     perror(msg);
+    fprintf(stderr, ""RESET"\n");
     exit(EXIT_FAILURE);
 }
 
@@ -17,7 +18,7 @@ int main(int argc, char *argv[]) {
     sa.sa_flags = SA_RESTART;                   // riavvia le syscall interrotte da segnali. Fa in modo che se un read(), accept(), ecc. viene interrotto da SIGCHLD, venga automaticamente riavviato invece di fallire con EINTR
 
     if (sigaction(SIGCHLD, &sa, NULL) == -1) {  // Registra questa azione per il segnale SIGCHLD
-        error("ERROR sigaction");
+        error(BOLD RED"ERROR sigaction");
     }
 
     ServerParams params = {0};
@@ -30,13 +31,13 @@ int main(int argc, char *argv[]) {
     max_connections = params.l;                                          // Numero massimo di connessioni concorrenti gestite dal server (fornito come parametro in input)
     // semaforo in memoria condivisa anonima
     sem = mmap(NULL, sizeof(sem_t), PROT_READ | PROT_WRITE,              // alloca memoria condivisa anonima (senza file) per il semaforo
-               MAP_SHARED | MAP_ANONYMOUS, -1, 0);                       // MAP_SHARED: figli possono accedere a quella memoria.
+               MAP_SHARED | MAP_ANONYMOUS, -1, 0);                  
     if (sem == MAP_FAILED) {
-        error("ERROR mmap");
+        error(BOLD RED"ERROR mmap");
     }
 
     if (sem_init(sem, 1, max_connections) == -1) {                       // inizializza con max_connections disponibili
-        error("sem_init");                                               // 1: significa che il semaforo è condiviso tra processi
+        error(BOLD RED"sem_init");                                               // 1: significa che il semaforo è condiviso tra processi
     }
 
     // preparazione segnali che poi verranno bloccati
@@ -64,7 +65,7 @@ int main(int argc, char *argv[]) {
     if (sockfd < 0) {
         sem_destroy(sem);               // libera le risorse interne al semaforo
         munmap(sem, sizeof(sem_t));     // dealloca la memoria condivisa anonima
-        error("ERROR opening socket");
+        error(BOLD RED"ERROR opening socket");
     }
     printf(GREEN "Socket created successfully.\n" RESET);
     // Set the socket options to allow reuse of the address
@@ -90,7 +91,7 @@ int main(int argc, char *argv[]) {
         close(sockfd);
         sem_destroy(sem);                               // libera le risorse interne al semaforo
         munmap(sem, sizeof(sem_t));                     // dealloca la memoria condivisa anonima
-        error("ERROR on binding");
+        error(BOLD RED"ERROR on binding");
     }
     printf("Socket bound to port %d successfully.\n", portno);
 
@@ -110,7 +111,7 @@ int main(int argc, char *argv[]) {
                                                         // The second argument is a reference pointer to the address of the client on the other end of the connection, and the third argument is the size of this structure.
         if (newsockfd < 0) {
             sem_post(sem);                              // rilascia il posto se fallisce
-            perror("ERROR on accept");
+            perror(BOLD RED"ERROR on accept");
             continue;                                   // Continua il ciclo per accettare nuove connessioni          
         }                                
         printf("\n" GREEN "Connection accepted " RESET "from client.\n");
@@ -122,7 +123,7 @@ int main(int argc, char *argv[]) {
 
         if (pid < 0) {
             sem_post(sem);                              // rilascia il posto se fallisce
-            error("ERROR on fork");
+            error(BOLD RED"ERROR on fork");
         }
         if (pid == 0)  {                                // The child process will handle the current connection
             printf("Child process handling connection.\n");
@@ -134,7 +135,7 @@ int main(int argc, char *argv[]) {
             n = read(newsockfd, header, 16);
             if (n < 0) {
                 close(newsockfd);
-                error("ERROR receiving header from socket");
+                error(BOLD RED"ERROR receiving header from socket");
             }
             printf("Received header\nReceived key: " MAGENTA "%llu" RESET "\n", (unsigned long long) header[1]);
             size = (size_t)header[0];
@@ -144,7 +145,7 @@ int main(int argc, char *argv[]) {
             n = read(newsockfd, file_name_from_client, 255);
             if (n < 0) {
                 close(newsockfd);
-                error("ERROR receiving file name from socket");
+                error(BOLD RED"ERROR receiving file name from socket");
             }
             printf("Received file name from client: " MAGENTA "%s" RESET "\n", file_name_from_client);
 
@@ -156,7 +157,7 @@ int main(int argc, char *argv[]) {
             if (n < 0) {
                 close(newsockfd);
                 free(buffer);
-                error("ERROR receiving file from socket");
+                error(BOLD RED"ERROR receiving file from socket");
             }
             printf("Received file of size: " MAGENTA "%zu bytes" RESET "\n", size);
 
@@ -165,7 +166,7 @@ int main(int argc, char *argv[]) {
             if( encdec(size, b, key, p, buffer) != 0 ) {
                 close(newsockfd);
                 free(buffer);
-                fprintf(stderr, "ERROR encoding/decoding file");
+                fprintf(stderr, BOLD RED "ERROR encoding/decoding file" RESET "\n");
                 exit(EXIT_FAILURE);
             }
             printf(GREEN "File decoded successfully." RESET "\n");
@@ -173,7 +174,7 @@ int main(int argc, char *argv[]) {
             // manda l'ack al client 
             n = send_ack(newsockfd, "200"); 
             if (n < 0) {                                                                 // DOVREBBE ESSERE COSI per chiudere memoria
-                perror("ERROR sending acknowledgment to client");
+                perror(BOLD RED"ERROR sending acknowledgment to client");
                 close(newsockfd);
                 free(buffer);
                 exit(EXIT_FAILURE);
@@ -190,12 +191,12 @@ int main(int argc, char *argv[]) {
             int snp = snprintf(str_pid, sizeof(str_pid), "%d", pid);
             if (snp<0) {
                 free(buffer);
-                fprintf(stderr, "snprintf ha fallito\n");
+                fprintf(stderr, BOLD RED "snprintf ha fallito"RESET"\n");
                 exit(EXIT_FAILURE);
             }
             if ((size_t)snp >= sizeof(str_pid)) {
                 free(buffer);
-                fprintf(stderr, "Errore: il PID è troppo lungo per il buffer.\n");
+                fprintf(stderr, BOLD RED"Errore: il PID è troppo lungo per il buffer."RESET"\n");
                 exit(EXIT_FAILURE);
             }
             size_t len = strlen(s) + strlen(str_pid) + strlen(file_name_from_client) + 3; // 2 underscore + '\0'
@@ -205,7 +206,7 @@ int main(int argc, char *argv[]) {
             int written = snprintf(file_output, len, "%s_%s_%s", s, str_pid, file_name_from_client);
             if (written < 0 || written >= len) {
                 free(buffer);
-                fprintf(stderr, "Errore nella formattazione della stringa o buffer troppo piccolo.\n");
+                fprintf(stderr, BOLD RED"Errore nella formattazione della stringa o buffer troppo piccolo."RESET"\n");
                 exit(EXIT_FAILURE);
             }
 
@@ -217,7 +218,7 @@ int main(int argc, char *argv[]) {
                 if (strlen(file_output) >= sizeof(file_output)) {
                     free(buffer);
                     free(temp);
-                    fprintf(stderr, "Errore: il nome del file è troppo lungo.\n");
+                    fprintf(stderr, BOLD RED"Errore: il nome del file è troppo lungo."RESET"\n");
                     exit(EXIT_FAILURE);
                 }
 
@@ -228,14 +229,14 @@ int main(int argc, char *argv[]) {
             fptr = fopen(file_output, "wb");
             if (fptr == NULL) {
                 free(buffer);
-                fprintf(stderr, "Errore nell'apertura del file in scrittura");
+                fprintf(stderr, BOLD RED"Errore nell'apertura del file in scrittura" RESET"\n");
                 exit(EXIT_FAILURE);
             }
             size_t byte_written = fwrite(buffer, 1, size, fptr);
             if (byte_written != size) {
                 fclose(fptr);
                 free(buffer);
-                fprintf(stderr, "Errore nella scrittura del file");
+                fprintf(stderr, BOLD RED"Errore nella scrittura del file" RESET"\n");
                 exit(EXIT_FAILURE);
             }
     
@@ -307,7 +308,7 @@ int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer)
         th_args[i].p = p;
         th_retval[i] = pthread_create( &threads[i], NULL, thread_xor_blocks, (void*) &th_args[i]);
         if (th_retval[i] != 0) {
-            fprintf(stderr, "Errore nella creazione del thread %d: %s\n", i, strerror(th_retval[i]));
+            fprintf(stderr, BOLD RED"Errore nella creazione del thread %d: %s"RESET"\n", i, strerror(th_retval[i]));
             free(threads);
             free(th_retval);
             free(th_args);
@@ -317,7 +318,7 @@ int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer)
     for (int i = 0; i < p; i++) {
         int ret = pthread_join(threads[i], NULL);
         if (ret != 0) {
-            fprintf(stderr, "Errore in pthread_join per il thread %d: %s\n", i, strerror(ret));
+            fprintf(stderr, BOLD RED"Errore in pthread_join per il thread %d: %s"RESET"\n", i, strerror(ret));
             free(threads);
             free(th_retval);
             free(th_args);
@@ -380,26 +381,26 @@ int parse_server_args(int argc, char *argv[], ServerParams *params) {
                 port_provided = 1; // Indica che il parametro di porta è stato fornito
                 break;
             default:
-                fprintf(stderr, "Usage: %s -p parallelism, -s prefix_file, -l connections, -t port\n", argv[0]);
+                fprintf(stderr, BOLD RED"Usage: %s -p parallelism, -s prefix_file, -l connections, -t port"RESET"\n", argv[0]);
                 return -1;
         }
     }
 
     // Verifica che i parametri richiesti siano tutti presenti
     if (!p_provided || !params->s || !l_provided || !port_provided) {
-        fprintf(stderr, "Missing parameters. Provide via command-line or environment\nUsage: %s -p parallelism, -s prefix_file, -l connections, -t port\n", argv[0]);
+        fprintf(stderr, BOLD RED"Missing parameters. Provide via command-line or environment\nUsage: %s -p parallelism, -s prefix_file, -l connections, -t port"RESET"\n", argv[0]);
         return -1;
     }
 
     // Verifica che la porta sia compresa tra 1 e 65535
     if (params->port < 1 || params->port > 65535) {
-        fprintf(stderr, "Error: port must be between 1 and 65535\n");
+        fprintf(stderr, BOLD RED"Error: port must be between 1 and 65535"RESET"\n");
         return -1;
     }
 
     // Verifica che il grado di parallelismo sia maggiore di 0
     if (params->p <= 0) {
-        fprintf(stderr, "Error: parallelism must be greater than 0\n");
+        fprintf(stderr, BOLD RED"Error: parallelism must be greater than 0"RESET"\n");
         return -1;
     }
 
@@ -410,7 +411,7 @@ static void* safe_malloc(size_t n, unsigned long line) {
     void* m = malloc(n);
     if (!m)
     {
-        fprintf(stderr, "[%s:%lu]Out of memory(%lu bytes)\n",
+        fprintf(stderr, BOLD RED"[%s:%lu]Out of memory(%lu bytes)"RESET"\n",
                 __FILE__, line, (unsigned long)n);
         exit(EXIT_FAILURE);
     }
@@ -431,7 +432,7 @@ void sigchld_handler(int sig) {
 
 int send_ack(int sockfd, char* msg) {
     if (strlen(msg) > 256) {
-        fprintf(stderr, "Message too long. Max length is 256 characters.\n");
+        fprintf(stderr, BOLD RED"Message too long. Max length is 256 characters."RESET"\n");
         return -1;
     }
     // Function to send acknowledgment
