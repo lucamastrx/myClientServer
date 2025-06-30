@@ -32,7 +32,7 @@ typedef struct _th_args_s {
 static void* safe_malloc(size_t n, unsigned long line);
 #define SAFEMALLOC(n) safe_malloc(n, __LINE__)
 
-void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
+int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
 
 // Struttura che rappresenta tutti i parametri necessari al server
 typedef struct {
@@ -54,7 +54,7 @@ int send_ack(int sockfd, char* msg);
 
 void error(const char *msg) {
     perror(msg);
-    exit(1);
+    exit(EXIT_FAILURE);
 }
 
 // DICHIARAZIONI GLOBALI
@@ -86,10 +86,8 @@ int main(int argc, char *argv[]) {
         error("ERROR mmap");
     }
 
-    sem_init(sem, 1, max_connections);                                   
-                                                                         
     if (sem_init(sem, 1, max_connections) == -1) {                       // inizializza con max_connections disponibili
-    error("sem_init");                                                   // 1: significa che il semaforo è condiviso tra processi
+        error("sem_init");                                               // 1: significa che il semaforo è condiviso tra processi
     }
 
     // preparazione segnali che poi verranno bloccati
@@ -110,12 +108,15 @@ int main(int argc, char *argv[]) {
     void *buffer;
     char *s;
     char file_name_from_client[256] = {0}; 
-    FILE* fptr;
+    FILE* fptr = NULL; // File pointer for the file to be written
 
     // Create a socket using the socket system call
     sockfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sockfd < 0) 
+    if (sockfd < 0) {
+        sem_destroy(sem);               // libera le risorse interne al semaforo
+        munmap(sem, sizeof(sem_t));     // dealloca la memoria condivisa anonima
         error("ERROR opening socket");
+    }
     printf("Socket created successfully.\n");
     // Set the socket options to allow reuse of the address
     // This is useful if the server is restarted quickly after a crash or shutdown, allowing it
@@ -136,8 +137,12 @@ int main(int argc, char *argv[]) {
     // Bind the socket to the address and port number specified in serv_addr
     // The bind() system call associates the socket with the address and port number specified in serv_addr
     if (bind(sockfd, (struct sockaddr *) &serv_addr,    // bind() system call binds a socket to an address, in this case the address of the current host and port number on which the server will run
-            sizeof(serv_addr)) < 0)                     // It takes three arguments, the socket file descriptor, the address to which is bound, and the size of the address to which it is bound. The second argument is a pointer to a structure of type sockaddr, but what is passed in is a structure of type sockaddr_in, and so this must be cast to the correct type
-            error("ERROR on binding");
+            sizeof(serv_addr)) < 0) {                     // It takes three arguments, the socket file descriptor, the address to which is bound, and the size of the address to which it is bound. The second argument is a pointer to a structure of type sockaddr, but what is passed in is a structure of type sockaddr_in, and so this must be cast to the correct type
+        close(sockfd);
+        sem_destroy(sem);                               // libera le risorse interne al semaforo
+        munmap(sem, sizeof(sem_t));                     // dealloca la memoria condivisa anonima
+        error("ERROR on binding");
+    }
     printf("Socket bound to port %d successfully.\n", portno);
 
     // The listen() system call marks the socket as a passive socket, which means it will be used to accept incoming connections. The second argument specifies the maximum number of pending connections that can be queued up before the server starts rejecting new connections.
@@ -158,7 +163,7 @@ int main(int argc, char *argv[]) {
             sem_post(sem);                              // rilascia il posto se fallisce
             perror("ERROR on accept");
             continue;                                   // Continua il ciclo per accettare nuove connessioni          
-        }                                 
+        }                                
         printf("\nConnection accepted from client.\n");
 
         pid = fork();                                   // After a connection is established, call fork() to create a new process to handle the connection
@@ -166,8 +171,10 @@ int main(int argc, char *argv[]) {
             printf("Forked process with PID: %d\n", pid);
         }
 
-        if (pid < 0)
+        if (pid < 0) {
+            sem_post(sem);                              // rilascia il posto se fallisce
             error("ERROR on fork");
+        }
         if (pid == 0)  {                                // The child process will handle the current connection
             printf("Child process handling connection.\n");
             close(sockfd);                              // The child process closes sockfd 
@@ -176,16 +183,20 @@ int main(int argc, char *argv[]) {
 
             // read the header from the socket using the new socket file descriptor
             n = read(newsockfd, header, 16);
-            if (n < 0) 
+            if (n < 0) {
+                close(newsockfd);
                 error("ERROR receiving header from socket");
+            }
             printf("Received header\nReceived key: %llu\n", (unsigned long long) header[1]);
             size = (size_t)header[0];
             key = (unsigned long long) header[1];
 
             // read the file name from the socket
             n = read(newsockfd, file_name_from_client, 255);
-            if (n < 0) 
+            if (n < 0) {
+                close(newsockfd);
                 error("ERROR receiving file name from socket");
+            }
             printf("Received file name from client: %s\n", file_name_from_client);
 
             b = (long) ceil((double) 1.0 * size / BLOCK);
@@ -193,13 +204,21 @@ int main(int argc, char *argv[]) {
 
             // Read the file from the socket
             n = read(newsockfd, buffer, (b*BLOCK));
-            if (n < 0) 
+            if (n < 0) {
+                close(newsockfd);
+                free(buffer);
                 error("ERROR receiving file from socket");
+            }
             printf("Received file of size: %zu bytes\n", size);
 
             // blocca i segnali in set
             sigprocmask(SIG_BLOCK, &set, NULL);
-            encdec(size, b, key, p, buffer); // FIXME size, key e buffer arrivano in input, n va calcolato da size
+            if( encdec(size, b, key, p, buffer) != 0 ) {
+                close(newsockfd);
+                free(buffer);
+                fprintf(stderr, "ERROR encoding/decoding file");
+                exit(EXIT_FAILURE);
+            }
             printf("File decoded successfully.\n");
 
             // manda l'ack al client 
@@ -214,31 +233,31 @@ int main(int argc, char *argv[]) {
             // The child process closes newsockfd, which is the file descriptor for the accepted connection. 
             close(newsockfd);                          
 
-
+            // Crea il nome del file di output
+            // Il nome del file di output sarà nella forma: s_pid_file_name_from_client
             char str_pid[20];
             pid_t pid = getpid();
 
             int snp = snprintf(str_pid, sizeof(str_pid), "%d", pid);
             if (snp<0) {
-                perror("snprintf ha fallito\n");
-                return 1;
+                free(buffer);
+                fprintf(stderr, "snprintf ha fallito\n");
+                exit(EXIT_FAILURE);
             }
             if ((size_t)snp >= sizeof(str_pid)) {
-                fprintf(stderr, "Buffer troppo piccolo");
-                return 1;
+                free(buffer);
+                fprintf(stderr, "Errore: il PID è troppo lungo per il buffer.\n");
+                exit(EXIT_FAILURE);
             }
             size_t len = strlen(s) + strlen(str_pid) + strlen(file_name_from_client) + 3; // 2 underscore + '\0'
 
             char file_output[len];
 
             int written = snprintf(file_output, len, "%s_%s_%s", s, str_pid, file_name_from_client);
-
-            // Linea di test per il caso in cui i processi abbiamo lo stesso PID. In questo caso il nome degli output sarà uguale e verrà gestito
-            // int written = snprintf(file_output, len, "%s_pid_%s", s, file_input);
-
             if (written < 0 || written >= len) {
+                free(buffer);
                 fprintf(stderr, "Errore nella formattazione della stringa o buffer troppo piccolo.\n");
-                return EXIT_FAILURE;
+                exit(EXIT_FAILURE);
             }
 
 
@@ -247,9 +266,10 @@ int main(int argc, char *argv[]) {
                 char *temp = new_filename(file_output, 1);
                 
                 if (strlen(file_output) >= sizeof(file_output)) {
-                    fprintf(stderr, "Errore: il nome del file è troppo lungo.\n");
+                    free(buffer);
                     free(temp);
-                    return EXIT_FAILURE;
+                    fprintf(stderr, "Errore: il nome del file è troppo lungo.\n");
+                    exit(EXIT_FAILURE);
                 }
 
                 strcpy(file_output, temp); // Copia il nuovo nome di file
@@ -258,13 +278,15 @@ int main(int argc, char *argv[]) {
 
             fptr = fopen(file_output, "wb");
             if (fptr == NULL) {
-                perror("Errore nell'apertura del file in scrittura");
+                free(buffer);
+                fprintf(stderr, "Errore nell'apertura del file in scrittura");
                 exit(EXIT_FAILURE);
             }
             size_t byte_written = fwrite(buffer, 1, size, fptr);
             if (byte_written != size) {
-                perror("Errore nella scrittura del file");
                 fclose(fptr);
+                free(buffer);
+                fprintf(stderr, "Errore nella scrittura del file");
                 exit(EXIT_FAILURE);
             }
     
@@ -275,11 +297,11 @@ int main(int argc, char *argv[]) {
     
             free(buffer);
             printf("Processo figlio (PID %d) eseguito.\n", getpid());
-            exit(0);                // When the two processes have completed their conversation this process simply exits.
+            exit(EXIT_SUCCESS);                // When the two processes have completed their conversation this process simply exits.
         }
         else close(newsockfd);      // The parent process closes newsockfd and continue to listen for new connections
     }                               // Because all of this code is in an infinite loop, it will return to the accept statement to wait for the next connection.
-
+    // Il server non dovrebbe mai arrivare qui, ma se lo fa, chiude il socket e libera le risorse
     close(sockfd);
     sem_destroy(sem);               // libera le risorse interne al semaforo
     munmap(sem, sizeof(sem_t));     // dealloca la memoria condivisa anonima
@@ -318,7 +340,7 @@ void *thread_xor_blocks(void *ptr) {
 }
 
 // encode decode con XOR dal buffer
-void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
+int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
     pthread_t *threads;
     int  *th_retval; // È un array di int usato per controllare se ciascun thread è stato creato correttamente
     th_args_s *th_args;
@@ -340,20 +362,25 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
             free(threads);
             free(th_retval);
             free(th_args);
-            exit(EXIT_FAILURE);
+            return -1;
         }
     }
     for (int i = 0; i < p; i++) {
         int ret = pthread_join(threads[i], NULL);
         if (ret != 0) {
             fprintf(stderr, "Errore in pthread_join per il thread %d: %s\n", i, strerror(ret));
-            exit(EXIT_FAILURE);
+            free(threads);
+            free(th_retval);
+            free(th_args);
+            return -1;
         }
     }
 
     free(threads);
     free(th_retval);
     free(th_args);
+
+    return 0;
 }
 
 // Funzione di parsing dei parametri Server

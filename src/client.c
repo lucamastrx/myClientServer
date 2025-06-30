@@ -39,7 +39,7 @@ typedef struct {
 static void* safe_malloc(size_t n, unsigned long line);
 #define SAFEMALLOC(n) safe_malloc(n, __LINE__)
 
-void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
+int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer);
 
 const char* get_filename(const char *path);
 
@@ -52,7 +52,7 @@ int receive_ack(int sockfd, char *ack_out, size_t ack_size);
 void error(const char *msg)
 {
     perror(msg);
-    exit(1);
+    exit(EXIT_FAILURE);
 }
 
 int main(int argc, char *argv[])
@@ -70,7 +70,7 @@ int main(int argc, char *argv[])
     size_t size;
     long b; // numero blocchi
     char *buffer;
-    FILE* fptr;
+    FILE* fptr = NULL;
 
     // size del file
     stat(file_input, &st);
@@ -81,13 +81,15 @@ int main(int argc, char *argv[])
     // lettura del file
     fptr = fopen(file_input, "rb");
     if (fptr == NULL) {
-        perror("Errore nell'apertura del file in lettura");
+        free(buffer);
+        fprintf(stderr, "Errore nell'apertura del file: %s\n", file_input);
         exit(EXIT_FAILURE);
     }
     int bytes_read = fread(buffer, 1, size, fptr);
     if (bytes_read != size) {
-        perror("Errore nella lettura del file");
+        free(buffer);
         fclose(fptr);
+        fprintf(stderr, "Errore nella lettura del file");
         exit(EXIT_FAILURE);
     }
     // padding
@@ -128,8 +130,10 @@ int main(int argc, char *argv[])
     // Create a socket using the socket system call
     sockfd = socket(AF_INET, SOCK_STREAM, 0);
 
-    if (sockfd < 0) 
+    if (sockfd < 0) {
+        free(buffer);
         error("ERROR opening socket");
+    }
     printf("Socket created successfully.\n");
 
     /*The variable argv[1] contains the name of a host on the Internet, es cs.sapienza.edu 
@@ -140,8 +144,10 @@ int main(int argc, char *argv[])
     server = gethostbyname(params.ip);
 
     if (server == NULL) {                           // If this structure is NULL, the system could not locate a host with this name
+        free(buffer);
+        close(sockfd);
         fprintf(stderr,"ERROR, no such host\n");
-        exit(1);
+        exit(EXIT_FAILURE);
     }
 
     // Initialize the serv_addr structure to zero: bzero() sets the values in a buffer(uses the address) to zero, gived the size of the buffer.
@@ -154,14 +160,22 @@ int main(int argc, char *argv[])
          server->h_length);                         // which copies length bytes from s1 to s2. (Copies the address of the server into the serv_addr structure)
     serv_addr.sin_port = htons(portno);             // Contain the port number
 
-    if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0)       // NOTE: The connect() function is a blocking call, meaning it will wait until the connection is established or an error occurs.
+    if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0) {      // NOTE: The connect() function is a blocking call, meaning it will wait until the connection is established or an error occurs.
+        free(buffer);
+        close(sockfd);
         error("ERROR connecting to server");
+    }
     printf("Connected to server at %s:%d successfully.\n", params.ip, portno);
 
     sigprocmask(SIG_BLOCK, &set, NULL); // blocca i segnali in set
 
     // codifica
-    encdec(size, b, key, p, buffer);
+    if (encdec(size, b, key, p, buffer) != 0) {
+        close(sockfd);
+        free(buffer);
+        fprintf(stderr, "ERROR encoding/decoding file\n");
+        exit(EXIT_FAILURE);
+    }
     printf("File encoded successfully.\n");
 
     uint64_t L = (uint64_t)size;
@@ -173,8 +187,11 @@ int main(int argc, char *argv[])
 
     // Manda header al server
     n = write(sockfd, header, sizeof(header));      
-    if (n < 0) 
+    if (n < 0) {
+        free(buffer);
+        close(sockfd);
         error("ERROR sending header to socket");
+    }
     printf("Header sent to server: size=%zu, key=%lu\n", L, K);
 
     // Ottiene il nome del file senza path
@@ -188,16 +205,22 @@ int main(int argc, char *argv[])
 
     // Manda il nome del file al server
     n = write(sockfd, file_input_no_path, 255); 
-    if (n < 0) 
+    if (n < 0) {
+        free(buffer);
+        close(sockfd);
         error("ERROR sending file name to socket");
+    }
     printf("File name sent to server: %s\n", file_input_no_path);
 
     // Manda il file al server
     n = write(sockfd, buffer, b * BLOCK);         
-    if (n < 0) 
+    if (n < 0) {
+        free(buffer);
+        close(sockfd);
         error("ERROR writing to socket");
+    }
     printf("File sent to server.\n");
-    
+    free(buffer); // Libera il buffer dopo l'invio
     // sblocca 
     sigprocmask(SIG_UNBLOCK, &set, NULL);
 
@@ -205,19 +228,18 @@ int main(int argc, char *argv[])
     char ack[4];
     n = receive_ack(sockfd, ack, sizeof(ack));
     if (n < 0)  {
-        error("ERROR reading from socket"); 
+        close(sockfd);
+        perror("ERROR reading from socket"); 
+        exit(EXIT_FAILURE);
     } else {printf("Ack from server: %s\n", ack);}
+    close(sockfd);
     
     // Controlla se l'ack è corretto
     if (strcmp(ack, "200") != 0) {
         fprintf(stderr, "Error: server did not acknowledge the file transfer correctly.\n");
-        close(sockfd);
-        free(buffer);
         exit(EXIT_FAILURE);
     } else if (strcmp(ack, "200") == 0) {
         printf("File transfer acknowledged successfully.\n");
-        close(sockfd);
-        free(buffer);
         exit(EXIT_SUCCESS);
     }
     return 0;
@@ -262,7 +284,7 @@ void *thread_xor_blocks(void *ptr) {
 }
 
 // encode decode con XOR dal buffer
-void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
+int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
     pthread_t *threads;
     int  *th_retval; // È un array di int usato per controllare se ciascun thread è stato creato correttamente
     th_args_s *th_args;
@@ -284,20 +306,25 @@ void encdec(size_t size, long n, unsigned long long int key, int p, char *buffer
             free(threads);
             free(th_retval);
             free(th_args);
-            exit(EXIT_FAILURE);
+            return -1;
         }
     }
     for (int i = 0; i < p; i++) {
         int ret = pthread_join(threads[i], NULL);
         if (ret != 0) {
             fprintf(stderr, "Errore in pthread_join per il thread %d: %s\n", i, strerror(ret));
-            exit(EXIT_FAILURE);
+            free(threads);
+            free(th_retval);
+            free(th_args);
+            return -1;
         }
     }
 
     free(threads);
     free(th_retval);
     free(th_args);
+
+    return 0;
 }
 
 // Funzione di parsing dei parametri Client
@@ -423,19 +450,22 @@ unsigned long long int convert_string_key(const char *str) {
             return result; 
         }
         // errore e uscita
-        error ("Error: the key, if number, must be a 64 bit decimal");
+        fprintf(stderr, "Error: the key, if number, must be a 64 bit decimal");
+        exit(EXIT_FAILURE);
     }
     // -----------------------------------------------------------------------------
     
     // Altrimenti e' una stringa con al max 8 byte
     // Controlla che la lunghezza della stringa sia valida (64 bit = 8 byte)
     if (len > 8) {
-        error ("Error: the key, if string, must not exceed 64 bit");
+        fprintf(stderr, "Error: the key, if string, must not exceed 64 bit");
+        exit(EXIT_FAILURE);
     }
     // Converte ogni carattere in un byte e lo posiziona correttamente
     for (size_t i = 0; i < len; ++i) {
         result |= ((unsigned long long int)(unsigned char)str[i]) << (8 * (len -i - 1));
     }
+
     return result;
 }
 
