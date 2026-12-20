@@ -197,14 +197,15 @@ The unit tests also check the worked example of the assignment
 - Linux only; the server listens on IPv4.
 
 ## Authors
+Developed as a group project for the Operating Systems course at Sapienza University of Rome (2025).
 
 Group project by:
 
-- **Luca Mastrantonio** ([@lucamastrx](https://github.com/lucamastrx)) —
+- **Luca Mastrantonio** ([@lucamastrx](https://github.com/lucamastrx)) — 
   networking: sockets, client/server communication, acknowledgements and the
   `fork`-based server
-- **Chiara Viberti** — multi-threaded encryption and decryption
-- **Alain Niccolò Manieri** — command-line and environment-variable
+- **Chiara Viberti** ([@ChiaraVib](https://github.com/ChiaraVib)) — multi-threaded encryption and decryption
+- **Alain Niccolò Manieri** ([@manieri-1764571](https://github.com/manieri-1764571)) — command-line and environment-variable
   configuration
 
 Signal handling and integration were done together. The code was later
