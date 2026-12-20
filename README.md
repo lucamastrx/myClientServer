@@ -1,89 +1,215 @@
 # myClientServer
 
-Sviluppare un applicazione client-server che permetta ad un processo client di inviare ad un processo server un dato cifrato. Il processo server dovrà decifrare il dato ricevuto e salvarlo su file. I processi client e server dovranno comunicare mediante socket 
+[![CI](https://github.com/lucamastrx/myClientServer/actions/workflows/ci.yml/badge.svg)](https://github.com/lucamastrx/myClientServer/actions/workflows/ci.yml)
+![Language: C11](https://img.shields.io/badge/language-C11-blue)
+![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
+A concurrent TCP client/server written in C with POSIX APIs. The **client**
+splits a file into 64-bit blocks, encrypts them with a XOR key using a pool of
+threads and sends them over a socket; the **server** handles every connection
+in its own process, decrypts the data in parallel and saves it to disk.
 
-# Specifica processo Client
-L’applicazione client riceve come input
-- il nome di un file (potrebbe essere un file di testo o binario, ma al fine della verifica del funzionamento sarà utile un file di testo)
-- una chiave K di lunghezza 64 bit (rappresentabile mediante un intero di tipo unsigned long long int)
-- un intero p che determina il grado di parallelismo desiderato nel calcolo della cifratura
-- l’indirizzo IP del server ed il numero di porta su cui il server è in ascolto
+> Originally a university group project (Sapienza University of Rome). The XOR
+> "cipher" is the one required by the assignment and is **not** secure
+> cryptography: the point of the project is systems programming — sockets,
+> processes, threads, synchronisation and signals.
 
-Il client legge il file di input e ne estrare il testo F di cui ne determina la lunghezza L.  Lo divide quindi in n blocchi Bi di lunghezza  64 bit.
- 
-F=B1B2 … Bn
+## Highlights
 
-L’ultimo blocco Bn potrebbe contenere meno di 64 bit. In tal caso, il blocco Bn deve essere riempito con un padding di caratteri scelto, ad esempio ‘/0’.
+- **Process-per-connection server** (`fork`) with a POSIX semaphore that caps
+  the number of connections handled at the same time; a `SIGCHLD` handler
+  reaps children so no zombies are left behind.
+- **Parallel encryption/decryption** with up to `p` pthreads working on a
+  dynamically allocated linked list of blocks; work is handed out through a
+  mutex-protected cursor, so there are no data races.
+- **Signal-safe critical sections**: `SIGINT`, `SIGALRM`, `SIGUSR1`,
+  `SIGUSR2` and `SIGTERM` are blocked (not lost) while encrypting/sending and
+  while decrypting/writing.
+- **Robust networking**: a documented, endian-independent binary protocol;
+  full read/write loops; validation of every field; receive timeouts; file
+  names that cannot escape the output directory; `SIGPIPE` handled.
+- **Tested**: unit tests and 50 integration tests, run in GitHub Actions with
+  gcc, clang, AddressSanitizer + UndefinedBehaviorSanitizer and
+  ThreadSanitizer.
 
-Per ogni blocco Bi il client calcola il bitwise XOR con la chiave K ottenendo quindi il blocco cifrato Ci= Bi XOR K.
+## Quick start
 
-Il testo cifrato C è dato dalla concatenazione degli n blocchi, nell’ordine C1C2…Cn e deve essere inviato al server insieme alla lunghezza L del file originale e alla chiave K. Esempio di struttura del messaggio inviato dal client al server [C1C2…Cn, L, K]
+Requirements: Linux, a C11 compiler (gcc or clang) and `make`. The tests also
+need `bash` and `python3`.
 
-Il processo client, per terminare, attende un messaggio di avvenuta ricezione del messaggio inviato  da parte del server (acknowledgment)
+```sh
+make                                   # builds bin/server and bin/client
 
-# Requisiti del processo Client
-- Il client deve utilizzare al più p thread per eseguire le operazioni di cifratura in parallelo.
-- Il client deve gestire correttamente la chiusura della connessione da parte del server.
-- Il processo client, quando effettua le operazioni di cifratura e di invio non deve essere interrotto da (SIGINT, SIGALRM, SIGUSR1, SIGUSR2, SIGTERM).
+mkdir -p received
+./bin/server -p 4 -s received/out -l 2 -t 9000 &
 
-L’uso di eventuali strutture dati condivise tra thread deve essere progettato in modo da evitare race conditions.
+./bin/client -f tests/data/sonnet.txt -k emiliano -p 4 -a 127.0.0.1 -t 9000
+```
 
+```text
+[client] read 'tests/data/sonnet.txt': 5179 byte(s), 648 block(s) of 64 bits
+[client] connected to 127.0.0.1 port 9000
+[client] encrypted 648 block(s) of 64 bits using 4 thread(s)
+[client] sent 'sonnet.txt': 5179 byte(s) of plaintext, 5184 byte(s) of ciphertext
+[client] transfer acknowledged by the server (200)
 
-# Specifica del processo Server
-L’applicazione server riceve come input
-- un intero p che determina il grado di parallelismo desiderato nel calcolo della decifratura
-- una stringa s che costituisce un prefisso per il nome dei file di output
-- un intero l che indica il numero di connessioni che possono essere concorrentemente gestite dal server
-- il numero di porta su cui il server è in ascolto (aggiunta a voce dal prof)
+[server] listening on port 9000 (threads: 4, max connections: 2, output prefix: 'received/out')
+[server] connection from 127.0.0.1:49716 handled by process 8539
+[server 8539] receiving 'sonnet.txt' from 127.0.0.1:49716: 5179 byte(s)
+[server 8539] decrypted 648 block(s) of 64 bits using 4 thread(s)
+[server 8539] saved 'received/out_8539_sonnet.txt' (5179 byte(s))
+```
 
-Il processo server si pone in ascolto su di una specifica porta ed accetta richeste di connessione da più processi client.
-Il server riceve dal client un messaggio contenente un testo cifrato C, la lunghezza del testo cifrato L e la chiave di cifratura K (64 bit). Il server estrae queste informazioni dal messaggio, divide C in n blocchi di dimensione 64 bit e, facendo uso di p thread (p<=n) decifra il messaggio calcolando il bitwise XOR tra K ed ogni blocco Ci per ottenere Bi = Ci XOR K.
+The received file is identical to the original:
+`cmp tests/data/sonnet.txt received/out_*_sonnet.txt`.
 
-I thread memorizzano I blocchi decifrati in un buffer condiviso. Dopo che il messaggio è stato completamente decifrato e ricostruito concatenando gli n blocchi Bi, viene salvano su di un file il cui nome inizia con il prefisso s.
+## Usage
 
-Dopo aver terminato l’operazione di decifratura, ma prima di aver scritto sul file, il processo invia l’acknowledgement al client e chiude la connessione con il client.
+Every option can also be set through an environment variable; options on the
+command line take precedence. Run either program with `--help` for a summary.
 
-# Requisiti del server
-- un thread del processo server che sta decifrando un messaggio C non deve essere interrotto da segnali (SIGINT, SIGALRM, SIGUSR1, SIGUSR2, SIGTERM).
-- Un thread del processo server che sta scrivendo il testo decifrato su disco non deve essere interrotto dal segnali (SIGINT, SIGALRM, SIGUSR1, SIGUSR2, SIGTERM)
-- Il buffer condiviso per la memorizzazione del testo decifrato deve essere allocato dinamicamente, gestito come una lista concatenata di blocchi, e le race condition devono essere evitate.
+### Server
 
+```sh
+./bin/server -p THREADS -s PREFIX -l MAX_CONNECTIONS -t PORT
+```
 
-# Requisiti generali
-- I parametri delle applicazioni client e server devono essere passata come parametri da linea di commando, oppure come valori di variabili di ambiente
-- Le applicazioni client e server devono gestire correttamente gli errori nei parametri di input, ma anche tutti i possibili errori di chiamata a funzioni e system call
+| Option | Environment | Description |
+|--------|-------------|-------------|
+| `-p`, `--threads` | `MCS_THREADS` | Threads used to decrypt each file (1–1024) |
+| `-s`, `--prefix` | `MCS_PREFIX` | Prefix of the output files; may include an existing directory, e.g. `received/out` |
+| `-l`, `--max-connections` | `MCS_MAX_CONN` | Connections handled at the same time (1–1024); other clients wait |
+| `-t`, `--port` | `MCS_PORT` | TCP port to listen on (1–65535) |
 
+Received files are saved as `<prefix>_<pid>_<original name>`; an existing
+file is never overwritten (` (1)`, ` (2)`, … is added instead).
 
-# Esempio di cifratura
+### Client
 
-F=”il mio nome e’ legenda”
+```sh
+./bin/client -f FILE -k KEY -p THREADS -a ADDRESS -t PORT
+```
 
-Rappresentazione binaria
-01001001 01101100 00100000 01101101 01101001 01101111 
-00100000 01101110 01101111 01101101 01100101 00100000 
-01100101 00100111 00100000 01101100 01100101 01100111 
-01100101 01101110 01100100 01100001
+| Option | Environment | Description |
+|--------|-------------|-------------|
+| `-f`, `--file` | `MCS_INPUT_FILE` | File to send (text or binary, up to 1 GiB) |
+| `-k`, `--key` | `MCS_KEY` | 64-bit key: a decimal number (`12345`) or a text of up to 8 characters (`emiliano`) |
+| `-p`, `--threads` | `MCS_THREADS` | Threads used to encrypt the file (1–1024) |
+| `-a`, `--address` | `MCS_SERVER_ADDR` | Server IP address or host name |
+| `-t`, `--port` | `MCS_PORT` | Server TCP port |
 
-L=22 byte = 172 bit
+The client exits with status 0 only if the server acknowledges the transfer.
 
-K=”emiliano”
-Rappresentazione binaria
-01100101 01101101 01101001 01101100 01101001 01100001 01101110 01101111
+```sh
+# Same transfer, configured through the environment
+MCS_INPUT_FILE=notes.txt MCS_KEY=secret MCS_THREADS=2 \
+MCS_SERVER_ADDR=localhost MCS_PORT=9000 ./bin/client
+```
 
-n=3 blocchi, il terzo va riempito con 16 bit. Mettiamo tutti 0
+## How it works
 
-B1 = 01001001 01101100 00100000 01101101 01101001 01101111 00100000 01101110
-B2 = 01101111 01101101 01100101 00100000 01100101 00100111 00100000 01101100
-B3 = 01100101 01100111 01100101 01101110 01100100 01100001 00000000 00000000
+```
+ CLIENT                                   SERVER (parent)          SERVER (child process)
+ read file → linked list of blocks
+ connect ───────────────────────────────▶ wait for a free slot
+                                          accept, fork ──────────▶ receive header + file name
+ [signals blocked]                                                 receive ciphertext
+ XOR with p threads                                                [signals blocked]
+ send header | name | ciphertext ────────────────────────────────▶ XOR with p threads
+ wait for ACK ◀────────────────────────────────────────────────── send "200", close
+ exit 0                                                            write PREFIX_PID_NAME
+                                          SIGCHLD → waitpid,
+                                          free the slot
+```
 
-C1 = B1 XOR K =
-01001001 01101100 00100000 01101101 01101001 01101111 00100000 01101110
-XOR
-01100101 01101101 01101001 01101100 01101001 01100001 01101110 01101111
-=
-00101100 00000001 01001001 00000001 00000000 00001110 01001110 00000001
+Request format (big-endian):
 
+| Field | Size |
+|-------|------|
+| `L` — original file length | 8 bytes |
+| `K` — key | 8 bytes |
+| `N` — file name length | 2 bytes |
+| file name | `N` bytes |
+| ciphertext `C1 … Cn` (last block zero-padded) | `8 × ⌈L / 8⌉` bytes |
 
-# Testing
-progettare una serie di casi di test che permettano di verificare le specifiche ed i requisiti del processo client e server
+The server replies with `200` (OK), `400` (invalid request) or `500` (server
+error). Design decisions, the threading model and the signal handling are
+described in [docs/design.md](docs/design.md); the original assignment is in
+[docs/assignment.md](docs/assignment.md).
+
+## Project structure
+
+```
+.
+├── src/
+│   ├── client.c          # client entry point
+│   ├── server.c          # server entry point (accept loop, fork, semaphore)
+│   ├── block_list.c/.h   # linked list of 64-bit blocks + parallel XOR
+│   ├── protocol.c/.h     # wire format and validation
+│   └── common.c/.h       # logging, parsing, robust I/O, signal helpers
+├── tests/
+│   ├── unit_tests.c          # unit tests (parsing, cipher, protocol, naming)
+│   ├── integration_tests.sh  # end-to-end tests with real processes
+│   ├── fake_peer.py          # misbehaving client/server used by the tests
+│   └── data/                 # sample input files
+├── docs/
+│   ├── design.md
+│   └── assignment.md
+├── .github/workflows/ci.yml
+└── Makefile
+```
+
+## Testing
+
+```sh
+make test                                          # unit + integration tests
+make clean && make SANITIZE=address,undefined test # with ASan + UBSan
+make clean && make SANITIZE=thread test            # with ThreadSanitizer
+```
+
+The integration tests start real servers and clients on random local ports
+and cover:
+
+- round trips of empty, tiny, block-aligned, text and binary files up to
+  20 MiB, with different keys and thread counts, verified byte by byte;
+- configuration through environment variables and precedence of the command
+  line;
+- 10 simultaneous clients, and the connection limit (`-l 1`): a second client
+  waits until the slot is released;
+- malformed requests (empty or path-traversal file names, oversized or
+  truncated payloads), a server that closes the connection, no server running,
+  existing output files;
+- a `SIGTERM` sent to the client in the middle of a 64 MiB transfer, which is
+  deferred until all the data has been sent;
+- invalid arguments for both programs.
+
+The unit tests also check the worked example of the assignment
+(`"Il mio nome e' legenda"` XOR `"emiliano"` → `2C 01 49 01 00 0E 4E 01`).
+
+## Limitations
+
+- XOR with a repeated 64-bit key provides no real confidentiality, and the key
+  is sent together with the ciphertext — both required by the assignment.
+- Files are kept in memory, so the maximum size is 1 GiB.
+- The acknowledgement is sent before the file is written (assignment
+  requirement): a write error is visible only in the server log.
+- Linux only; the server listens on IPv4.
+
+## Authors
+
+Group project by:
+
+- **Luca Mastrantonio** ([@lucamastrx](https://github.com/lucamastrx)) —
+  networking: sockets, client/server communication, acknowledgements and the
+  `fork`-based server
+- **Chiara Viberti** — multi-threaded encryption and decryption
+- **Alain Niccolò Manieri** — command-line and environment-variable
+  configuration
+
+Signal handling and integration were done together. The code was later
+reorganised and hardened (new protocol, shared modules, tests and CI).
+
+## License
+
+Released under the [MIT License](LICENSE).

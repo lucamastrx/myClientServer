@@ -1,474 +1,401 @@
-#include "client.h"
+/**
+ * @file client.c
+ * @brief Client: encrypts a file with a 64-bit XOR key using up to p threads
+ *        and sends it to the server over TCP, then waits for the
+ *        acknowledgement.
+ *
+ * Usage: client -f FILE -k KEY -p THREADS -a ADDRESS -t PORT
+ */
+#include "block_list.h"
+#include "common.h"
+#include "protocol.h"
 
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <getopt.h>
+#include <inttypes.h>
+#include <netdb.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 
-void error(const char *msg)
+/** Runtime configuration of the client. */
+typedef struct {
+    const char *input_file; /**< Path of the file to send. */
+    uint64_t key;           /**< 64-bit XOR key. */
+    unsigned threads;       /**< Maximum number of encryption threads (p). */
+    const char *address;    /**< Server IP address or host name. */
+    const char *port;       /**< Server TCP port (validated, kept as text). */
+} client_config_t;
+
+/* ------------------------------------------------------------------------ */
+/* Command line                                                              */
+/* ------------------------------------------------------------------------ */
+
+static void print_usage(FILE *stream, const char *program)
 {
-    perror(msg);
-    fprintf(stderr, ""RESET"\n");
-    
-    exit(EXIT_FAILURE);
+    fprintf(stream,
+            "Usage: %s -f FILE -k KEY -p THREADS -a ADDRESS -t PORT\n"
+            "\n"
+            "Encrypts FILE with a 64-bit XOR key using up to THREADS threads and sends it\n"
+            "to the server listening on ADDRESS:PORT.\n"
+            "\n"
+            "Options (environment variable in brackets):\n"
+            "  -f, --file FILE      file to send                       [MCS_INPUT_FILE]\n"
+            "  -k, --key KEY        64-bit key: a decimal number or a  [MCS_KEY]\n"
+            "                       text of up to 8 characters\n"
+            "  -p, --threads N      encryption threads (1-%d)        [MCS_THREADS]\n"
+            "  -a, --address HOST   server IP address or host name     [MCS_SERVER_ADDR]\n"
+            "  -t, --port PORT      server TCP port (1-65535)          [MCS_PORT]\n"
+            "  -h, --help           show this help and exit\n"
+            "\n"
+            "Command-line options take precedence over environment variables.\n",
+            program, MCS_MAX_THREADS);
 }
 
-int main(int argc, char *argv[])
+/**
+ * @brief Reads the configuration from the environment and the command line.
+ * @return 0 on success, 1 if the help was printed, -1 on invalid input.
+ */
+static int parse_arguments(int argc, char *argv[], client_config_t *cfg)
 {
-    ClientParams params = {0};
+    const char *file = getenv("MCS_INPUT_FILE");
+    const char *key = getenv("MCS_KEY");
+    const char *threads = getenv("MCS_THREADS");
+    const char *address = getenv("MCS_SERVER_ADDR");
+    const char *port = getenv("MCS_PORT");
 
-    if (parse_client_args(argc, argv, &params) != 0) {
-        return EXIT_FAILURE;
-    }
-    
-    const char *file_input = params.input_file;
-    int p = params.p;
-    unsigned long long int key = params.key;
-    struct stat st;
-    size_t size;
-    long b; // numero blocchi
-    char *buffer;
-    FILE* fptr = NULL;
+    static const struct option long_options[] = {
+        {"file", required_argument, NULL, 'f'},
+        {"key", required_argument, NULL, 'k'},
+        {"threads", required_argument, NULL, 'p'},
+        {"address", required_argument, NULL, 'a'},
+        {"port", required_argument, NULL, 't'},
+        {"help", no_argument, NULL, 'h'},
+        {NULL, 0, NULL, 0},
+    };
 
-    // size del file
-    stat(file_input, &st);
-    size = st.st_size; // L
-    b = (long) ceil((double) 1.0 * size / BLOCK); // numero di blocchi
-    buffer = SAFEMALLOC(b * BLOCK);
-
-    // lettura del file
-    fptr = fopen(file_input, "rb");
-    if (fptr == NULL) {
-        free(buffer);
-        fprintf(stderr, BOLD RED "Error opening file: %s"RESET"\n", file_input);
-        exit(EXIT_FAILURE);
-    }
-    int bytes_read = fread(buffer, 1, size, fptr);
-    if (bytes_read != size) {
-        free(buffer);
-        fclose(fptr);
-        fprintf(stderr, BOLD RED"Error reading file" RESET"\n");
-        exit(EXIT_FAILURE);
-    }
-    // padding
-    for (int i=0; i < (b * BLOCK - size); i++) {
-        buffer[size + i] = 0;
-    }
-    fclose(fptr);
-
-    // signal
-    sigset_t set;               // insieme di segnali da bloccare 
-    sigemptyset(&set);
-    sigaddset(&set, SIGINT);    // aggiunge segnale al set
-    sigaddset(&set, SIGALRM);
-    sigaddset(&set, SIGUSR1);
-    sigaddset(&set, SIGUSR2);
-    sigaddset(&set, SIGTERM);
-    
-
-    int sockfd, portno, n;                  // sockfd is the file descriptor for the socket, newsockfd is the file descriptor for the accepted connection
-                                            // portno is the port number on which the server will listen for connections 
-                                            // n is used to store the number of bytes read or written
-
-    portno = params.port;
-    struct sockaddr_in serv_addr;               // serv_addr will contain the address of the server to which we want to connect. It is of type struct sockaddr_in.
-
-    struct hostent *server;                     // server is a pointer to a structure of type hostent. 
-    /* This structure is defined in the header file netdb.h as follows:
-     struct hostent {
-            char *h_name;        // official name of the host
-            char **h_aliases;    // alias list: A zero terminated array of alternate names for the host.
-            int h_addrtype;      // host address type: The type of address being returned; currently always AF_INET.
-            int h_length;        // length, in bytes, of the address
-            char **h_addr_list;  // list of addresses from name server: A pointer to a list of network addresses for the named host.  
-                                        Host addresses are returned in network byte order
-        }; */
-
-    
-    // Create a socket using the socket system call
-    sockfd = socket(AF_INET, SOCK_STREAM, 0);
-    
-    if (sockfd < 0) {
-        free(buffer);
-        error(BOLD RED"ERROR opening socket");
-    }
-    printf(GREEN "Socket created successfully."RESET"\n");
-
-    /*The variable argv[1] contains the name of a host on the Internet, es cs.sapienza.edu 
-       The function: struct hostent *gethostbyname(char *name)
-       Takes such a name as an argument and returns a pointer to a hostent containing information about that host.
-       The field char *h_addr contains the IP address.
-       If the host name is not found, it returns NULL.*/
-    server = gethostbyname(params.ip);
-
-    if (server == NULL) {                           // If this structure is NULL, the system could not locate a host with this name
-        free(buffer);
-        close(sockfd);
-        fprintf(stderr,BOLD RED"ERROR, no such host"RESET"\n");
-        exit(EXIT_FAILURE);
-    }
-
-    // Initialize the serv_addr structure to zero: bzero() sets the values in a buffer(uses the address) to zero, gived the size of the buffer.
-    bzero((char *) &serv_addr, sizeof(serv_addr));
-
-    // Those lines of code sets the fields in serv_add
-    serv_addr.sin_family = AF_INET;                 // Set the address family to Internet. Always set it to the symbolic constant AF_INET
-    bcopy((char *)server->h_addr_list[0],           // However, because the field server->h_addr is a character string, we use the function:
-         (char *)&serv_addr.sin_addr.s_addr,        // void bcopy(char *s1, char *s2, int length)
-         server->h_length);                         // which copies length bytes from s1 to s2. (Copies the address of the server into the serv_addr structure)
-    serv_addr.sin_port = htons(portno);             // Contain the port number
-
-    if (connect(sockfd,(struct sockaddr *) &serv_addr,sizeof(serv_addr)) < 0) {      // NOTE: The connect() function is a blocking call, meaning it will wait until the connection is established or an error occurs.
-        free(buffer);
-        close(sockfd);
-        error(BOLD RED"ERROR connecting to server");
-    }
-    printf("Connected to server at "MAGENTA"%s:%d"RESET" successfully.\n", params.ip, portno);
-
-    sigprocmask(SIG_BLOCK, &set, NULL); // blocca i segnali in set
-
-    // codifica
-    if (encdec(size, b, key, p, buffer) != 0) {
-        close(sockfd);
-        free(buffer);
-        fprintf(stderr, BOLD RED"ERROR encoding/decoding file"RESET"\n");
-        exit(EXIT_FAILURE);
-    }
-    printf(GREEN"File encoded successfully."RESET"\n");
-
-    uint64_t L = (uint64_t)size;
-    uint64_t K = (uint64_t)key;
-
-    uint64_t header[2] = {L, K};
-
-    // sleep(30);  // Attende 30 secondi // RIGA PER TESTARE LE CONNESSIONI CONCORRENTI NEL SERVER (non toccare)
-
-    // Manda header al server
-    n = write(sockfd, header, sizeof(header));      
-    if (n < 0) {
-        free(buffer);
-        close(sockfd);
-        error(BOLD RED"ERROR sending header to socket");
-    }
-    printf("Header sent to server: size="MAGENTA"%zu"RESET", key="MAGENTA"%lu"RESET"\n", L, K);
-
-    // Ottiene il nome del file senza path
-    const char* file_input_no_path = get_filename(file_input); // ottiene il nome del file senza path
-    if (file_input_no_path == NULL) {
-        fprintf(stderr, BOLD RED"Error: could not extract filename from path."RESET"\n");
-        close(sockfd);
-        free(buffer);
-        exit(EXIT_FAILURE);
-    }
-
-    // Manda il nome del file al server
-    n = write(sockfd, file_input_no_path, 255); 
-    if (n < 0) {
-        free(buffer);
-        close(sockfd);
-        error(BOLD RED"ERROR sending file name to socket");
-    }
-    printf("File name sent to server: "MAGENTA"%s"RESET"\n", file_input_no_path);
-
-    // Manda il file al server
-    n = write(sockfd, buffer, b * BLOCK);         
-    if (n < 0) {
-        free(buffer);
-        close(sockfd);
-        error(BOLD RED"ERROR writing to socket");
-    }
-    printf(GREEN"File sent to server."RESET"\n");
-    free(buffer); // Libera il buffer dopo l'invio
-    // sblocca 
-    sigprocmask(SIG_UNBLOCK, &set, NULL);
-
-    // riceve ack dal server
-    char ack[4];
-    n = receive_ack(sockfd, ack, sizeof(ack));
-    if (n < 0)  {
-        close(sockfd);
-        perror(BOLD RED"ERROR reading from socket"); 
-        fprintf(stderr, ""RESET"\n");
-        exit(EXIT_FAILURE);
-    } else {printf("Ack from server: "BOLD YELLOW"%s"RESET"\n", ack);}
-    close(sockfd);
-    
-    // Controlla se l'ack è corretto
-    if (strcmp(ack, "200") != 0) {
-        fprintf(stderr, BOLD RED"Error: server did not acknowledge the file transfer correctly."RESET"\n");
-        exit(EXIT_FAILURE);
-    } else if (strcmp(ack, "200") == 0) {
-        printf("File transfer acknowledged successfully.\n");
-        exit(EXIT_SUCCESS);
-    }
-    return 0;
-}
-
-
-static void* safe_malloc(size_t n, unsigned long line) {
-    void* m = malloc(n);
-    if (!m)
-    {
-        fprintf(stderr, BOLD RED"[%s:%lu]Out of memory(%lu bytes)"RESET"\n",
-                __FILE__, line, (unsigned long)n);
-        exit(EXIT_FAILURE);
-    }
-    return m;
-}
-
-void *thread_xor_blocks(void *ptr) {
-    th_args_s *my_args;
-    my_args = (th_args_s *) ptr;
-    unsigned long long int * b64;
-    unsigned long long int * key64;
-
-    b64 = (unsigned long long int *) my_args->buffer;
-    key64 = (unsigned long long int *) &my_args->key;
-
-    // le seguenti hanno il solo scopo di 
-    // semplificare la lettura del codice
-    int blocco = 0;
-    
-    // per ogni j da 0 a L, ovvero un numero che e' sicuramente inferiore 
-    // o uguale al numero di blocchi
-    for (int j = 0; j < my_args->len; j++){
-        // il blocco per il thread mp->thread_num e'    
-        blocco = (my_args->thread_num + my_args->p * j);
-        if (blocco >= my_args->len) {
-            // se il blocco e' superiore a L esco
-            break;
-        }
-        b64[blocco] = b64[blocco] ^ key64[0];
-    }
-}
-
-// encode decode con XOR dal buffer
-int encdec(size_t size, long n, unsigned long long int key, int p, char *buffer) {
-    pthread_t *threads;
-    int  *th_retval; // È un array di int usato per controllare se ciascun thread è stato creato correttamente
-    th_args_s *th_args;
-    
-    // allocazione dinamica
-    threads = (pthread_t *) SAFEMALLOC(sizeof(pthread_t) * p);
-    th_retval = (int *) SAFEMALLOC(sizeof(int) * p);
-    th_args = (th_args_s *) SAFEMALLOC(sizeof(th_args_s) * p);
-
-    for (int i = 0; i < p; i++) {
-        th_args[i].thread_num = i;
-        th_args[i].len = n;
-        th_args[i].buffer = buffer;
-        th_args[i].key = key;
-        th_args[i].p = p;
-        th_retval[i] = pthread_create( &threads[i], NULL, thread_xor_blocks, (void*) &th_args[i]);
-        if (th_retval[i] != 0) {
-            fprintf(stderr, BOLD RED"Error creating thread %d: %s"RESET"\n", i, strerror(th_retval[i]));
-            free(threads);
-            free(th_retval);
-            free(th_args);
-            return -1;
-        }
-    }
-    for (int i = 0; i < p; i++) {
-        int ret = pthread_join(threads[i], NULL);
-        if (ret != 0) {
-            fprintf(stderr, BOLD RED"Error in pthread_join for thread %d: %s"RESET"\n", i, strerror(ret));
-            free(threads);
-            free(th_retval);
-            free(th_args);
-            return -1;
-        }
-    }
-
-    free(threads);
-    free(th_retval);
-    free(th_args);
-
-    return 0;
-}
-
-// Funzione di parsing dei parametri Client
-int parse_client_args(int argc, char *argv[], ClientParams *params) {
     int opt;
-
-    // Variabili della presenza o meno dei parametri
-    int p_provided = 0;          // Variabile che indica se esiste il parametro di parallelismo
-    int key_provided = 0;        // Variabile che indica se esiste il parametro della chiave
-    int port_provided = 0;       // Variabile che indica se esiste il parametro della porta
-
-    // Inizializza i valori con le variabili d'ambiente, se presenti
-    params->input_file = getenv("INPUT_FILE");
-    params->ip = getenv("SERVER_IP");
-    
-    char *env_key = getenv("KEY");
-    char *env_p = getenv("P");
-    char *env_port = getenv("PORT");
-
-    
-    if (env_key) {
-        params->key = convert_string_key(env_key); 
-        key_provided = 1;
-    }
-    if (env_p) {
-        if (!is_positive_integer(env_p)) {
-            fprintf(stderr, BOLD RED"Error: the parallelism parameter (P) must be a positive integer"RESET"\n");
-            return -1;
-        }
-        params->p = atoi(env_p);                     //atoi converte una stringa in un intero
-        p_provided = 1;
-    }
-    if (env_port) {
-        if (!is_positive_integer(env_port)) {
-            fprintf(stderr, BOLD RED"Error: the port parameter (PORT) must be a positive integer"RESET"\n");
-            return -1;
-        }
-        params->port = atoi(env_port);
-        port_provided = 1;
-    }
-
-    // getopt: -f file, -k key, -p parallelismo, -a address
-    while ((opt = getopt(argc, argv, "f:k:p:a:t:")) != -1) {
+    while ((opt = getopt_long(argc, argv, "f:k:p:a:t:h", long_options, NULL)) != -1) {
         switch (opt) {
-            case 'f':
-                params->input_file = optarg;
-                break;
-            case 'k':
-                params->key = convert_string_key(optarg);
-                key_provided = 1;
-                break;
-            case 'p':
-                if (!is_positive_integer(optarg)) {
-                    fprintf(stderr, BOLD RED"Error: the parallelism parameter (P) must be a positive integer"RESET"\n");
-                    return -1;
-                }
-                params->p = atoi(optarg);
-                p_provided = 1;
-                break;
-            case 'a':
-                params->ip = optarg;
-                break;
-            case 't':
-                if (!is_positive_integer(optarg)) {
-                    fprintf(stderr, BOLD RED"Error: the port parameter (PORT) must be a positive integer"RESET"\n");
-                    return -1;
-                }
-                params->port = atoi(optarg);
-                port_provided = 1;
-                break;
-            default:
-                fprintf(stderr, BOLD RED"Usage: %s -f input_file -k key -p parallelism -a ip_address -t port"RESET"\n", argv[0]);
-                return -1;
+        case 'f':
+            file = optarg;
+            break;
+        case 'k':
+            key = optarg;
+            break;
+        case 'p':
+            threads = optarg;
+            break;
+        case 'a':
+            address = optarg;
+            break;
+        case 't':
+            port = optarg;
+            break;
+        case 'h':
+            print_usage(stdout, argv[0]);
+            return 1;
+        default:
+            fprintf(stderr, "Try '%s --help' for more information.\n", argv[0]);
+            return -1;
         }
     }
-
-    // Verifica che i parametri richiesti siano tutti presenti
-    if (!params->input_file || !params->ip || !key_provided || !p_provided || !port_provided) {
-        fprintf(stderr, BOLD RED"Missing parameterss. Provide via command-line or environment\nUsage: %s -f input_file -k key -p parallelism -a ip_address -t port"RESET"\n", argv[0]);
+    if (optind < argc) {
+        log_error("unexpected argument '%s'", argv[optind]);
+        fprintf(stderr, "Try '%s --help' for more information.\n", argv[0]);
         return -1;
     }
 
-    // Verifica che la porta sia compresa tra 1 e 65535
-    if (params->port < 1 || params->port > 65535) {
-        fprintf(stderr, BOLD RED"Error: port must be between 1 and 65535"RESET"\n");
+    if (file == NULL || key == NULL || threads == NULL || address == NULL || port == NULL) {
+        const required_option_t required[] = {
+            {file, "-f/--file"},       {key, "-k/--key"},   {threads, "-p/--threads"},
+            {address, "-a/--address"}, {port, "-t/--port"},
+        };
+        report_missing_options(required, sizeof(required) / sizeof(required[0]));
+        fprintf(stderr, "Try '%s --help' for more information.\n", argv[0]);
         return -1;
     }
 
-    // Verifica che il grado di parallelismo sia maggiore di 0
-    if (params->p <= 0) {
-        fprintf (stderr, BOLD RED"Error: parallelism must be greater than 0"RESET"\n");
+    const char *key_error = parse_key(key, &cfg->key);
+    if (key_error != NULL) {
+        log_error("invalid key: %s", key_error);
         return -1;
     }
 
+    unsigned long value;
+    if (!parse_uint(threads, 1, MCS_MAX_THREADS, &value)) {
+        log_error("invalid number of threads '%s' (expected an integer between 1 and %d)", threads,
+                  MCS_MAX_THREADS);
+        return -1;
+    }
+    cfg->threads = (unsigned)value;
+
+    if (!parse_uint(port, 1, 65535, &value)) {
+        log_error("invalid port '%s' (expected an integer between 1 and 65535)", port);
+        return -1;
+    }
+    cfg->port = port;
+
+    if (address[0] == '\0') {
+        log_error("the server address must not be empty");
+        return -1;
+    }
+    cfg->address = address;
+    cfg->input_file = file;
     return 0;
 }
 
-// Funzione per verificare se una stringa rappresenta un intero positivo
-bool is_positive_integer(const char *str) {
-    // Controlla se la stringa è vuota
-    if (str == NULL || *str == '\0') {
-        return false;
+/* ------------------------------------------------------------------------ */
+/* Steps of the transfer                                                     */
+/* ------------------------------------------------------------------------ */
+
+/** Reads the whole input file into a zero-padded list of 64-bit blocks. */
+static int load_file(const char *path, unsigned threads, block_list_t *message)
+{
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        log_error_code(errno, "cannot open '%s'", path);
+        return -1;
     }
-    // Controlla se tutti i caratteri sono cifre
-    for (int i = 0; str[i] != '\0'; i++) {
-        if (!isdigit(str[i])) {
-            return false;
+
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        log_error_code(errno, "cannot stat '%s'", path);
+        close(fd);
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        log_error("'%s' is not a regular file", path);
+        close(fd);
+        return -1;
+    }
+    if ((uint64_t)st.st_size > PROTO_MAX_FILE_SIZE) {
+        log_error("'%s' is too large (%" PRIu64 " bytes, the maximum is %" PRIu64 ")", path,
+                  (uint64_t)st.st_size, PROTO_MAX_FILE_SIZE);
+        close(fd);
+        return -1;
+    }
+
+    if (block_list_create(message, (uint64_t)st.st_size, threads) != 0) {
+        log_error_code(errno, "cannot allocate memory for '%s'", path);
+        close(fd);
+        return -1;
+    }
+
+    const io_status_t status = block_list_read(message, fd, false);
+    const int saved_errno = errno;
+    close(fd);
+    if (status != IO_OK) {
+        if (status == IO_EOF) {
+            log_error("'%s' was truncated while it was being read", path);
+        } else {
+            log_error_code(saved_errno, "cannot read '%s'", path);
         }
-        return true;
+        block_list_destroy(message);
+        return -1;
+    }
+    return 0;
+}
+
+/** Connects to the server, trying every address returned by the resolver. */
+static int connect_to_server(const char *address, const char *port)
+{
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+
+    struct addrinfo *results = NULL;
+    const int gai_status = getaddrinfo(address, port, &hints, &results);
+    if (gai_status != 0) {
+        log_error("cannot resolve '%s': %s", address, gai_strerror(gai_status));
+        return -1;
     }
 
-    // Converte la stringa in un intero e verifica che sia positivo
-    long value = strtol(str, NULL, 10);
-    return (value > 0);
-}       
-
-// Converte una stringa in un intero lungo senza segno (unsigned long long int)
-unsigned long long int convert_string_key(const char *str) {
-    unsigned long long int result = 0;
-
-    size_t len = strlen(str);
-    int start = -1;
-    // 0 e' un numero, 1 e' una stringa
-    int number = 0; 
-    char *nuovastr;
-
-    // is number dopo un numero indefinito di spazi
-    // in start conservo il primo digit
-    for (int i=0; i < len; i++) {
-        if (isspace(str[i])) {
+    int sock = -1;
+    int last_errno = 0;
+    for (const struct addrinfo *ai = results; ai != NULL; ai = ai->ai_next) {
+        sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock < 0) {
+            last_errno = errno;
             continue;
         }
-        if (!isdigit(str[i])) {
-            start = -1;
-            number = 1;
+        if (connect(sock, ai->ai_addr, ai->ai_addrlen) == 0) {
             break;
         }
-        if (isdigit(str[i])){
-            start = i;
-            break;
-        }
+        last_errno = errno;
+        close(sock);
+        sock = -1;
     }
-    
-    // potrebbe essere un numero
-    if (start >= 0) {
-        for (int i=start; i < len; i++) {
-            if (!isdigit(str[i])) {
-                // non e' un numero
-                number = 1;
-            }
-        }
+    freeaddrinfo(results);
+
+    if (sock < 0) {
+        log_error_code(last_errno, "cannot connect to %s port %s", address, port);
+        return -1;
     }
-    
-    // DA COMMENTARE NEL CASO SI VOGLIANO CHIAVI SOLO STRINGHE ---------------------
-    if (number == 0) {
-        errno = 0;
-        result = strtoull(str, NULL, 10);
-        if (errno != 0) {
-            error(BOLD RED "Error: the key, if number, must be a 64 bit decimal"); 
-        }
-        return result;
+    log_info("connected to %s port %s", address, port);
+    return sock;
+}
+
+static void report_send_error(int err)
+{
+    if (err == EPIPE || err == ECONNRESET) {
+        log_error("the server closed the connection while data was being sent");
+    } else {
+        log_error_code(err, "cannot send data to the server");
     }
-    // -----------------------------------------------------------------------------
-    
-    // Altrimenti e' una stringa con al max 8 byte
-    // Controlla che la lunghezza della stringa sia valida (64 bit = 8 byte)
-    if (len > 8) {
-        fprintf(stderr, BOLD RED "Error: the key, if string, must not exceed 64 bit"RESET"\n");
-        exit(EXIT_FAILURE);
-    }
-    // Converte ogni carattere in un byte e lo posiziona correttamente
-    for (size_t i = 0; i < len; ++i) {
-        result |= ((unsigned long long int)(unsigned char)str[i]) << (8 * (len -i - 1));
+}
+
+/**
+ * Encrypts the message and sends header, file name and ciphertext.
+ * SIGINT, SIGALRM, SIGUSR1, SIGUSR2 and SIGTERM are blocked meanwhile, as
+ * required by the assignment; they are delivered once sending is complete.
+ */
+static int encrypt_and_send(int sock, const client_config_t *cfg, const char *file_name,
+                            block_list_t *message)
+{
+    sigset_t old_mask;
+    if (block_critical_signals(&old_mask) != 0) {
+        log_error_code(errno, "cannot block signals");
+        return -1;
     }
 
+    int result = -1;
+    unsigned threads_used = 0;
+    if (block_list_xor(message, cfg->key, cfg->threads, &threads_used) != 0) {
+        log_error_code(errno, "encryption failed");
+        goto out;
+    }
+    if (message->nblocks == 0) {
+        log_info("the file is empty: nothing to encrypt");
+    } else {
+        log_ok("encrypted %zu block(s) of 64 bits using %u thread(s)", message->nblocks,
+               threads_used);
+    }
+
+    /* Header and file name are sent together to avoid a tiny extra packet. */
+    const size_t name_len = strlen(file_name);
+    const proto_header_t header = {
+        .length = message->length,
+        .key = cfg->key,
+        .name_len = (uint16_t)name_len,
+    };
+    uint8_t request[PROTO_HEADER_SIZE + PROTO_MAX_FILENAME];
+    proto_encode_header(&header, request);
+    /* The file name travels without a terminating NUL: its length is in the header. */
+    memcpy(request + PROTO_HEADER_SIZE, file_name, name_len);
+
+    if (write_full(sock, request, PROTO_HEADER_SIZE + name_len) != IO_OK ||
+        block_list_write(message, sock, true) != IO_OK) {
+        report_send_error(errno);
+        goto out;
+    }
+    log_ok("sent '%s': %" PRIu64 " byte(s) of plaintext, %" PRIu64 " byte(s) of ciphertext",
+           file_name, message->length, block_list_padded_size(message));
+    result = 0;
+
+out:
+    if (restore_signal_mask(&old_mask) != 0) {
+        log_error_code(errno, "cannot restore the signal mask");
+        result = -1;
+    }
     return result;
 }
 
-int receive_ack(int sockfd, char *ack_out, size_t ack_size) {
-    bzero(ack_out, ack_size);  // azzera il buffer
-    int n = read(sockfd, ack_out, ack_size - 1);  // leggiamo fino a ack_size-1 per riservare spazio per '\0'
-    return n;
+/** Waits for the 3-byte acknowledgement and checks it. */
+static int wait_for_ack(int sock)
+{
+    char ack[PROTO_ACK_SIZE + 1] = {0};
+    const io_status_t status = read_full(sock, ack, PROTO_ACK_SIZE);
+    if (status == IO_EOF) {
+        log_error("the server closed the connection without sending an acknowledgement");
+        return -1;
+    }
+    if (status == IO_ERROR) {
+        if (errno == ECONNRESET) {
+            log_error("the connection was reset by the server before the acknowledgement");
+        } else {
+            log_error_code(errno, "cannot receive the acknowledgement");
+        }
+        return -1;
+    }
+
+    if (strcmp(ack, ACK_OK) == 0) {
+        log_ok("transfer acknowledged by the server (%s)", ack);
+        return 0;
+    }
+    if (strcmp(ack, ACK_BAD_REQUEST) == 0) {
+        log_error("the server rejected the request (%s bad request)", ack);
+    } else if (strcmp(ack, ACK_SERVER_ERROR) == 0) {
+        log_error("the server could not process the file (%s server error)", ack);
+    } else {
+        for (size_t i = 0; i < PROTO_ACK_SIZE; i++) {
+            if (!isprint((unsigned char)ack[i])) {
+                ack[i] = '?';
+            }
+        }
+        log_error("unexpected acknowledgement from the server: '%s'", ack);
+    }
+    return -1;
 }
 
-const char* get_filename(const char *path) {
-    const char *slash = strrchr(path, '/'); // Cerca l'ultima slash
-    if (slash) {
-        return slash + 1; // Restituisce il carattere dopo l'ultima slash
-    } else {
-        return path; // Nessuna slash trovata, l'intera stringa è il nome
+/* ------------------------------------------------------------------------ */
+/* Entry point                                                               */
+/* ------------------------------------------------------------------------ */
+
+int main(int argc, char *argv[])
+{
+    log_init("client");
+
+    client_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    const int parsed = parse_arguments(argc, argv, &cfg);
+    if (parsed != 0) {
+        return parsed > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
+
+    /* Without this, writing to a socket closed by the server would kill the
+     * process with SIGPIPE instead of returning an error. */
+    if (ignore_sigpipe() != 0) {
+        log_error_code(errno, "cannot ignore SIGPIPE");
+        return EXIT_FAILURE;
+    }
+
+    const char *file_name = path_basename(cfg.input_file);
+    if (!proto_filename_is_valid(file_name, strlen(file_name))) {
+        log_error("invalid file name '%s' (1-%d characters, no control characters)", file_name,
+                  PROTO_MAX_FILENAME);
+        return EXIT_FAILURE;
+    }
+    if (cfg.key == 0) {
+        log_warn("the key is 0: the file will be sent unencrypted");
+    }
+
+    block_list_t message;
+    if (load_file(cfg.input_file, cfg.threads, &message) != 0) {
+        return EXIT_FAILURE;
+    }
+    log_info("read '%s': %" PRIu64 " byte(s), %zu block(s) of 64 bits", cfg.input_file,
+             message.length, message.nblocks);
+
+    const int sock = connect_to_server(cfg.address, cfg.port);
+    if (sock < 0) {
+        block_list_destroy(&message);
+        return EXIT_FAILURE;
+    }
+
+    int status = encrypt_and_send(sock, &cfg, file_name, &message);
+    block_list_destroy(&message);
+    if (status == 0) {
+        status = wait_for_ack(sock);
+    }
+    close(sock);
+    return status == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

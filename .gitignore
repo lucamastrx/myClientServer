@@ -1,0 +1,16 @@
+# Build output
+/build/
+/bin/
+*.o
+*.d
+
+# Files received by a server started from the repository root
+/out/
+recv_*
+out_*
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
