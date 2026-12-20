@@ -1,6 +1,6 @@
-# myClientServer
+# parallel-xor-client-server
 
-[![CI](https://github.com/lucamastrx/myClientServer/actions/workflows/ci.yml/badge.svg)](https://github.com/lucamastrx/myClientServer/actions/workflows/ci.yml)
+[![CI](https://github.com/lucamastrx/parallel-xor-client-server/actions/workflows/ci.yml/badge.svg)](https://github.com/lucamastrx/parallel-xor-client-server/actions/workflows/ci.yml)
 ![Language: C11](https://img.shields.io/badge/language-C11-blue)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
