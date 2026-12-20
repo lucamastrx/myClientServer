@@ -65,7 +65,7 @@ unit-test: $(UNIT)
 	./$(UNIT)
 
 integration-test: $(CLIENT) $(SERVER)
-	./$(TEST_DIR)/integration_tests.sh $(BIN_DIR)
+	bash $(TEST_DIR)/integration_tests.sh $(BIN_DIR)
 
 format:
 	clang-format -i $(SRC_DIR)/*.c $(SRC_DIR)/*.h $(TEST_DIR)/*.c
